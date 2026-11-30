@@ -2,6 +2,7 @@
 
     uv run dracones-mcp                  # stdio (what MCP clients launch)
     uv run dracones-mcp list-tools       # what's exposed with the current config
+    uv run dracones-mcp auth scite       # one-time OAuth for a proxied vendor
     uv run dracones-mcp --transport http --port 8765   # optional local HTTP
 """
 
@@ -63,6 +64,11 @@ def build_server(settings: Settings | None = None) -> FastMCP:
     disabled = set(ALL_TOOLSETS) - settings.enabled_toolsets
     if disabled:
         mcp.disable(tags=disabled)
+
+    if settings.enabled_proxies:
+        from dracones_mcp.proxies import mount_proxies
+
+        mount_proxies(mcp, settings)
     return mcp
 
 
@@ -111,6 +117,8 @@ def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="dracones-mcp", description="Dracones MCP server")
     sub = p.add_subparsers(dest="cmd")
     sub.add_parser("serve", help="Run the server (default)")
+    a = sub.add_parser("auth", help="One-time OAuth for a proxied vendor (scite, consensus, influencers_club)")
+    a.add_argument("name")
     sub.add_parser("list-tools", help="Print the tools exposed with the current configuration")
     p.add_argument("--transport", choices=["stdio", "http"], default="stdio")
     p.add_argument("--host", default="127.0.0.1")
@@ -118,6 +126,10 @@ def main(argv: list[str] | None = None) -> None:
     args = p.parse_args(argv)
     settings = get_settings()
 
+    if args.cmd == "auth":
+        from dracones_mcp.proxies import authorize
+
+        sys.exit(asyncio.run(authorize(settings, args.name)))
     if args.cmd == "list-tools":
         sys.exit(asyncio.run(_list_tools(settings)))
 
