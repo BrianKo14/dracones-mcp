@@ -1,0 +1,577 @@
+# Where to find things. Served by the `find_sources` tool and the dracones://sources resource.
+# Fields: id, name, url, kind, topics, access (which tool to use), rss (optional), notes,
+#         search (optional): how org_search searches inside the site. A list of
+#           {method: wordpress, base?, subtypes?, strict?}   WordPress REST search
+#           {method: substack, base}                         Substack archive search
+#           {method: sitemap, url?, filter?, path?, max_children?, host_rewrite?}
+#           {method: listing, url?}                          links on an index page
+#           {method: rss, url}                               keyword-filtered feed
+#           {method: none}                                   no route: web-search hints only
+#         base/url default to the entry's own site (sitemap: <origin>/sitemap.xml).
+# kind: forum | newsletter | org | polling | research | preprint | legislation | incidents |
+#       quotes | news | marketing | social | dataset | panel | methods
+# Add entries freely. Keep notes short and honest about bias, paywalls and reliability.
+
+# ---------------------------------------------------------------- AI-safety forums
+- id: lesswrong
+  name: LessWrong
+  url: https://www.lesswrong.com
+  kind: forum
+  topics: [ai-safety, alignment, x-risk, rationality, ai-forecasting, ai-comms]
+  access: forum_search(site="lesswrong" | "both"), forum_post, forum_list
+  notes: Largest AI-x-risk discussion venue. Karma is a decent quality proxy. Over-weights doom-leaning and insider takes, so it's not representative of the public or of ML researchers.
+- id: alignmentforum
+  name: AI Alignment Forum
+  url: https://www.alignmentforum.org
+  kind: forum
+  topics: [alignment, technical-ai-safety, interpretability, ai-control]
+  access: forum_search(site="alignmentforum"), forum_post
+  notes: Technical subset of LessWrong (shared database). Use it for technical claims and researcher quotes.
+- id: eaforum
+  name: Effective Altruism Forum
+  url: https://forum.effectivealtruism.org
+  kind: forum
+  topics: [ai-safety, ai-governance, ai-comms, polling, movement-strategy, message-testing]
+  access: forum_search(site="eaforum" | "both"), forum_post
+  notes: Separate site and database from LessWrong (forum.effectivealtruism.org), so search it on its own or with site="both". Best place for AI-safety comms strategy, message-testing write-ups and polling analyses by EA orgs. The site sometimes serves a bot checkpoint. If so, use request_human or the browser.
+
+# ---------------------------------------------------------------- Newsletters & blogs
+- id: ai-safety-newsletter
+  name: AI Safety Newsletter (CAIS)
+  url: https://newsletter.safe.ai
+  rss: https://newsletter.safe.ai/feed
+  kind: newsletter
+  topics: [ai-safety, ai-policy, news]
+  access: org_search(sources=["ai-safety-newsletter"]), feeds_recent, fetch_page
+  notes: Weekly digest of safety and policy news from the Center for AI Safety.
+  search:
+    - {method: substack, base: https://newsletter.safe.ai}
+- id: transformer
+  name: Transformer (Shakeel Hashim)
+  url: https://www.transformernews.ai
+  rss: https://www.transformernews.ai/feed
+  kind: newsletter
+  topics: [ai-policy, ai-safety, news, legislation, lobbying]
+  access: feeds_recent, fetch_page
+  notes: Close coverage of AI policy fights in DC and the states, and of industry lobbying.
+- id: import-ai
+  name: Import AI (Jack Clark)
+  url: https://importai.substack.com
+  rss: https://importai.substack.com/feed
+  kind: newsletter
+  topics: [ai-research, ai-capabilities, ai-policy]
+  access: feeds_recent, fetch_page
+  notes: Written by an Anthropic co-founder. Good for capability trends and frontier-lab framing.
+- id: zvi
+  name: Don't Worry About the Vase (Zvi Mowshowitz)
+  url: https://thezvi.substack.com
+  rss: https://thezvi.substack.com/feed
+  kind: newsletter
+  topics: [ai-safety, ai-news, ai-policy, quotes]
+  access: feeds_recent, fetch_page
+  notes: Very long weekly AI roundups packed with links and direct quotes. Good for finding who said what. Strongly opinionated.
+- id: power-law
+  name: The Power Law (Peter Wildeford)
+  url: https://peterwildeford.substack.com
+  rss: https://peterwildeford.substack.com/feed
+  kind: newsletter
+  topics: [ai-policy, polling, forecasting, public-opinion]
+  access: feeds_recent, fetch_page
+  notes: Frequent analyses of US public-opinion polling on AI.
+- id: understanding-ai
+  name: Understanding AI (Timothy B. Lee)
+  url: https://www.understandingai.org
+  rss: https://www.understandingai.org/feed
+  kind: newsletter
+  topics: [ai-news, ai-policy, skeptic-views]
+  access: feeds_recent, fetch_page
+  notes: Mainstream-journalist explainer voice and often x-risk-skeptical. Useful for how a smart general audience reads the issue.
+- id: hyperdimensional
+  name: Hyperdimensional (Dean W. Ball)
+  url: https://www.hyperdimensional.co
+  rss: https://www.hyperdimensional.co/feed
+  kind: newsletter
+  topics: [ai-policy, legislation, opposition-arguments]
+  access: feeds_recent, fetch_page
+  notes: Sharp center-right, light-touch-regulation perspective. Read it to anticipate the strongest counter-arguments to safety legislation.
+- id: obsolete
+  name: Obsolete (Garrison Lovely)
+  url: https://garrisonlovely.substack.com
+  rss: https://garrisonlovely.substack.com/feed
+  kind: newsletter
+  topics: [ai-policy, industry-accountability, journalism]
+  access: feeds_recent, fetch_page
+  notes: Investigative coverage of frontier labs and AI policy.
+- id: ai-futures
+  name: AI Futures Project blog (AI 2027 authors)
+  url: https://blog.ai-futures.org
+  rss: https://blog.ai-futures.org/feed
+  kind: newsletter
+  topics: [ai-forecasting, scenarios, x-risk]
+  access: feeds_recent, fetch_page
+  notes: Scenario forecasting. AI 2027 was one of the most-shared AI-risk narratives with lay audiences.
+- id: epoch
+  name: Epoch AI (Gradient Updates)
+  url: https://epoch.ai
+  rss: https://epochai.substack.com/feed
+  kind: research
+  topics: [ai-capabilities, compute, trends, data]
+  access: org_search(sources=["epoch"]), feeds_recent, fetch_page
+  notes: Trusted, neutral data on AI progress. Good for factual claims in messages.
+  search:
+    - {method: substack, base: https://epochai.substack.com}
+    - {method: sitemap, filter: sitemap-publications, path: /publications/}
+- id: astral-codex-ten
+  name: Astral Codex Ten
+  url: https://www.astralcodexten.com
+  rss: https://www.astralcodexten.com/feed
+  kind: newsletter
+  topics: [ai-safety, rationality, culture]
+  access: feeds_recent, fetch_page
+  notes: Influential among tech and rationalist readers. Covers AI only some of the time.
+- id: controlai
+  name: ControlAI
+  url: https://controlai.org
+  rss: https://controlai.news/feed
+  kind: org
+  topics: [ai-advocacy, campaigns, superintelligence, ai-comms]
+  access: org_search(sources=["controlai"]), feeds_recent, fetch_page
+  notes: Advocacy org running public and legislator campaigns against superintelligence. A direct comms peer, so study its formats.
+  search:
+    - {method: substack, base: https://controlai.news}
+    - {method: sitemap}
+
+# ---------------------------------------------------------------- Orgs / think tanks
+- id: cais
+  name: Center for AI Safety
+  url: https://safe.ai
+  kind: org
+  topics: [ai-safety, statement-on-ai-risk, research, ai-policy]
+  access: org_search(sources=["cais"]), fetch_page
+  notes: Home of the 2023 one-sentence "Statement on AI Risk" signed by lab CEOs (https://safe.ai/statement-on-ai-risk), a key quote source.
+  search:
+    - {method: sitemap}
+- id: miri
+  name: Machine Intelligence Research Institute
+  url: https://intelligence.org
+  kind: org
+  topics: [x-risk, ai-comms, superintelligence]
+  access: fetch_page
+  notes: Now comms-focused, including the 2025 book "If Anyone Builds It, Everyone Dies". Its messaging is maximally stark.
+- id: fli
+  name: Future of Life Institute
+  url: https://futureoflife.org
+  kind: org
+  topics: [ai-policy, ai-safety-index, campaigns, polling]
+  access: org_search(sources=["fli"]), fetch_page
+  notes: Publishes the AI Safety Index grading labs, open letters (2023 pause letter, 2025 superintelligence statement), and commissioned polling. Runs ad campaigns. Its site's WordPress API also covers open letters, safety-index pages and documents (shown as `type`). Advocacy org, so check poll wording.
+  search:
+    - {method: wordpress}
+- id: govai
+  name: Centre for the Governance of AI
+  url: https://www.governance.ai
+  kind: org
+  topics: [ai-governance, research, public-opinion]
+  access: org_search(sources=["govai"]), fetch_page, papers_search
+  notes: Academic governance research, including surveys of the public and of ML researchers.
+  search:
+    - {method: listing, url: https://www.governance.ai/research}
+- id: iaps
+  name: Institute for AI Policy and Strategy
+  url: https://www.iaps.ai
+  kind: org
+  topics: [ai-policy, compute-governance, national-security]
+  access: fetch_page
+- id: cset
+  name: Center for Security and Emerging Technology (Georgetown)
+  url: https://cset.georgetown.edu
+  kind: org
+  topics: [ai-policy, national-security, china]
+  access: fetch_page, papers_search
+  notes: A national-security framing that resonates with right-leaning audiences.
+- id: rand-ai
+  name: RAND – Artificial Intelligence
+  url: https://www.rand.org/topics/artificial-intelligence.html
+  kind: org
+  topics: [ai-policy, national-security, ai-risk]
+  access: fetch_page, papers_search
+- id: ai-lab-watch
+  name: AI Lab Watch
+  url: https://ailabwatch.org
+  kind: org
+  topics: [lab-accountability, quotes, commitments]
+  access: fetch_page
+  notes: Tracks what frontier labs committed to and what they did.
+- id: ari
+  name: Americans for Responsible Innovation
+  url: https://ari.us
+  kind: org
+  topics: [ai-policy, advocacy, polling, legislation]
+  access: fetch_page
+  notes: Bipartisan DC advocacy. Commissions polling and tracks bills.
+- id: encode
+  name: Encode
+  url: https://encodeai.org
+  kind: org
+  topics: [youth-advocacy, legislation, campaigns]
+  access: fetch_page
+  notes: Youth-led coalition. Co-sponsored California SB 1047 and SB 53.
+- id: pauseai
+  name: PauseAI
+  url: https://pauseai.info
+  kind: org
+  topics: [grassroots, protests, quotes, x-risk]
+  access: org_search(sources=["pauseai"]), fetch_page
+  notes: Its polls page (https://pauseai.info/polls-and-surveys) links to most published AI-risk polls, and its quotes page (https://pauseai.info/quotes) collects statements on AI risk from leaders and researchers. Verify each against the primary source with verify_quote.
+  search:
+    - {method: listing, url: https://pauseai.info/polls-and-surveys}
+    - {method: listing, url: https://pauseai.info/quotes}
+    - {method: sitemap}
+- id: aisafety-info
+  name: AISafety.info (Stampy)
+  url: https://aisafety.info
+  kind: dataset
+  topics: [faq, plain-language, objections, explainers]
+  access: fetch_page
+  notes: Plain-language answers to common questions and objections about AI risk. A good source of wording ideas.
+- id: alignment-research-dataset
+  name: StampyAI Alignment Research Dataset (Hugging Face)
+  url: https://huggingface.co/datasets/StampyAI/alignment-research-dataset
+  kind: dataset
+  topics: [alignment, corpus, lesswrong, arxiv]
+  access: manual (download), fetch_page
+  notes: Bulk corpus (LW, AF, EA Forum, arXiv, blogs) for offline analysis. LW content over-weights doom.
+
+# ---------------------------------------------------------------- Public opinion / polling
+- id: aipi
+  name: AI Policy Institute polls
+  url: https://theaipi.org/polls
+  kind: polling
+  topics: [public-opinion, polling, ai-regulation, x-risk]
+  access: org_search(sources=["aipi"]), fetch_page
+  notes: Frequent US polls on AI risk and regulation. It's an advocacy org, so check question wording for leading language.
+  search:
+    - {method: sitemap}
+    - {method: rss, url: https://theaipi.org/feed/}
+- id: yougov-ai
+  name: YouGov – AI trackers and surveys
+  url: https://today.yougov.com/topics/technology
+  kind: polling
+  topics: [public-opinion, trackers, demographics]
+  access: org_search(sources=["yougov-ai"]), fetch_page
+  notes: Many quick polls with crosstabs by party, age and gender. Some trackers cover AI ending humanity and AI regulation. US articles now live on yougov.com/en-us/articles (site search is client-side, so org_search scores the article sitemap).
+  search:
+    - {method: sitemap, url: https://yougov.com/en-us/sitemap-articles.xml}
+- id: pew-ai
+  name: Pew Research Center – Artificial Intelligence
+  url: https://www.pewresearch.org/topic/internet-technology/emerging-technology/artificial-intelligence/
+  kind: polling
+  topics: [public-opinion, probability-panel, demographics, experts-vs-public]
+  access: org_search(sources=["pew-ai"]), fetch_page
+  notes: Probability-based panel (American Trends Panel). The gold standard for US attitudes, including expert-vs-public comparisons.
+  search:
+    - {method: wordpress, base: https://www.pewresearch.org, subtypes: [post, short-read], strict: true}
+- id: gallup-ai
+  name: Gallup – AI
+  url: https://news.gallup.com/topic/artificial-intelligence.aspx
+  kind: polling
+  topics: [public-opinion, trust, workplace]
+  access: org_search(sources=["gallup-ai"]), fetch_page
+  search:
+    - {method: sitemap, url: https://news.gallup.com/sitemap.xml, filter: space=POLL}
+- id: ap-norc
+  name: AP-NORC polls
+  url: https://apnorc.org
+  kind: polling
+  topics: [public-opinion, probability-panel]
+  access: org_search(sources=["ap-norc"]), fetch_page
+  search:
+    - {method: wordpress, strict: true}
+- id: rethink-priorities
+  name: Rethink Priorities – surveys and message testing
+  url: https://rethinkpriorities.org
+  kind: polling
+  topics: [public-opinion, message-testing, ai-risk, ea]
+  access: org_search(sources=["rethink-priorities"]), fetch_page, forum_search(site="eaforum")
+  notes: Ran US surveys on AI risk perception and message tests. Write-ups are often on the EA Forum.
+  search:
+    - {method: wordpress}
+- id: ai-impacts
+  name: AI Impacts (surveys of AI researchers)
+  url: https://aiimpacts.org
+  kind: research
+  topics: [expert-surveys, p-doom, forecasting]
+  access: org_search(sources=["ai-impacts"]), fetch_page
+  notes: Source for "x% of AI researchers think…" statistics. Cite the exact survey and year.
+  search:
+    - {method: wordpress}
+- id: epoch-polling
+  name: Epoch AI – polling on AI use and attitudes
+  url: https://epoch.ai/data/polling
+  kind: polling
+  topics: [public-opinion, ai-usage, trackers, microdata]
+  access: org_search(sources=["epoch-polling"]), fetch_page
+  notes: Recurring US polls (fielded with Ipsos) on how people use AI and what they think of it, with questionnaires, codebooks and microdata (CSV/SAV) per wave.
+  search:
+    - {method: listing}
+    - {method: sitemap, filter: sitemap-data, path: /data/polling}
+- id: stanford-ai-index
+  name: Stanford HAI – AI Index Report
+  url: https://hai.stanford.edu/ai-index
+  kind: research
+  topics: [ai-trends, public-opinion, policy, data]
+  access: org_search(sources=["stanford-ai-index"]), fetch_page
+  notes: Yearly report. Its public-opinion chapter compiles global polling (Ipsos, Pew, Gallup…), so it's a quick map of who asked what. The report is a long PDF, so use fetch_page(find=...).
+  search:
+    - {method: listing}
+    - {method: sitemap, path: /ai-index, host_rewrite: {"https://127.0.0.1": "https://hai.stanford.edu"}}
+- id: ipsos-ai
+  name: Ipsos AI Monitor
+  url: https://www.ipsos.com/en-us/topic/artificial-intelligence
+  kind: polling
+  topics: [public-opinion, international, trackers]
+  notes: Annual multi-country AI Monitor plus US polls (often with Reuters). org_search covers the US site; the AI Monitor PDFs are long, so use fetch_page(find=...).
+  access: org_search(sources=["ipsos-ai"]), fetch_page
+  search:
+    - {method: sitemap, url: https://www.ipsos.com/en-us/sitemap.xml, max_children: 12}
+- id: roper
+  name: Roper Center iPoll
+  url: https://ropercenter.cornell.edu/ipoll
+  kind: polling
+  topics: [poll-archive, question-wording]
+  access: manual (institutional login → request_human)
+  notes: Archive of question wordings across decades of polls. Useful for borrowing validated items.
+
+# ---------------------------------------------------------------- Persuasion / comms research
+- id: openalex
+  name: OpenAlex
+  url: https://openalex.org
+  kind: research
+  topics: [papers, all-fields, citations, preprints]
+  access: papers_search, paper_get, paper_citations
+  notes: Free index of more than 250M works across all fields, including social science and preprints. Default for literature search.
+- id: semantic-scholar
+  name: Semantic Scholar
+  url: https://www.semanticscholar.org
+  kind: research
+  topics: [papers, tldr, citations]
+  access: papers_search(source="semanticscholar")
+  notes: Good relevance ranking and TLDRs. Strict rate limits without a key.
+- id: psyarxiv
+  name: PsyArXiv / SocArXiv / OSF Preprints
+  url: https://osf.io/preprints
+  kind: preprint
+  topics: [preprints, psychology, persuasion, political-science]
+  access: papers_search(preprints_only=true)
+  notes: Recent persuasion and message-testing work often shows up here first. Not peer-reviewed, so judge the methods.
+- id: ssrn
+  name: SSRN
+  url: https://www.ssrn.com
+  kind: preprint
+  topics: [preprints, law, economics, political-science, ai-policy]
+  access: papers_search(preprints_only=true), fetch_page
+- id: egap-osf-registries
+  name: Pre-registrations (OSF Registries, AEA RCT Registry, EGAP)
+  url: https://osf.io/registries
+  kind: methods
+  topics: [preregistration, experiments, persuasion]
+  access: fetch_page
+  notes: Check whether a persuasion study was preregistered and what it planned to measure.
+- id: coppock-persuasion
+  name: Coppock – Persuasion in Parallel (2023) and related work
+  url: https://alexandercoppock.com
+  kind: research
+  topics: [persuasion, durability, effect-heterogeneity]
+  access: papers_search
+  notes: Finds that persuasion effects are small, similar across subgroups, and decay. Key for "how fast persuasion decays" questions.
+- id: yale-climate-comms
+  name: Yale Program on Climate Change Communication
+  url: https://climatecommunication.yale.edu
+  kind: research
+  topics: [analogous-campaigns, audience-segmentation, six-americas, messaging]
+  access: fetch_page, papers_search
+  notes: The "Global Warming's Six Americas" study is a model for segmenting audiences on a long-horizon risk. The closest analog field.
+- id: truth-initiative
+  name: Truth Initiative (anti-smoking campaign evaluations)
+  url: https://truthinitiative.org/research
+  kind: research
+  topics: [analogous-campaigns, campaign-evaluation, youth]
+  access: fetch_page, papers_search
+  notes: Among the best-evaluated scaled public-health campaigns. CDC "Tips From Former Smokers" is another.
+- id: more-in-common
+  name: More in Common (US)
+  url: https://www.moreincommonus.com
+  kind: research
+  topics: [audience-segmentation, polarization, values]
+  access: fetch_page
+  notes: The "Hidden Tribes" study is a values-based segmentation of Americans, useful for picking target audiences.
+- id: analyst-institute
+  name: Analyst Institute
+  url: https://analystinstitute.org
+  kind: research
+  topics: [message-testing, field-experiments]
+  access: manual (members only)
+  notes: Most research is members-only. Look for public summaries.
+
+# ---------------------------------------------------------------- Legislation
+- id: congress-gov
+  name: Congress.gov
+  url: https://www.congress.gov
+  kind: legislation
+  topics: [federal-bills, hearings, legislation]
+  access: fetch_page
+  notes: Bill text, status and cosponsors.
+- id: govinfo-hearings
+  name: GovInfo – Congressional hearings
+  url: https://www.govinfo.gov/app/collection/chrg
+  kind: quotes
+  topics: [hearing-transcripts, quotes, ceo-testimony]
+  access: fetch_page
+  notes: Official transcripts, e.g. Altman's May 2023 Senate testimony. Primary source for quotes.
+- id: openstates
+  name: Open States
+  url: https://openstates.org
+  kind: legislation
+  topics: [state-bills, legislation]
+  access: fetch_page
+  notes: State bills such as California SB 53 and the New York RAISE Act.
+- id: iapp-tracker
+  name: IAPP US State AI Legislation Tracker
+  url: https://iapp.org/resources/article/us-state-ai-governance-legislation-tracker/
+  kind: legislation
+  topics: [state-bills, tracker]
+  access: fetch_page
+
+# ---------------------------------------------------------------- Incidents / quotes
+- id: aiid
+  name: AI Incident Database
+  url: https://incidentdatabase.ai
+  kind: incidents
+  topics: [ai-harms, incidents, case-studies]
+  access: fetch_page
+  notes: Documented cases of AI causing harm, each with news citations. Good for "cases of AI harming people".
+- id: oecd-aim
+  name: OECD AI Incidents Monitor
+  url: https://oecd.ai/en/incidents
+  kind: incidents
+  topics: [ai-harms, incidents, international]
+  access: fetch_page
+- id: aiaaic
+  name: AIAAIC Repository
+  url: https://www.aiaaic.org/aiaaic-repository
+  kind: incidents
+  topics: [ai-harms, controversies]
+  access: fetch_page
+- id: podcasts-ceo-quotes
+  name: Long-form interviews with lab leaders (Dwarkesh, Lex Fridman, Hard Fork, Ezra Klein, 80,000 Hours)
+  url: https://www.youtube.com
+  kind: quotes
+  topics: [quotes, ceo-statements, interviews]
+  access: video_search → video_transcript(query=...) → verify_quote
+  notes: Most CEO quotes about existential risk, "nobody elected us", etc. come from these interviews. Always quote with a timestamped link.
+
+# ---------------------------------------------------------------- News
+- id: gdelt
+  name: GDELT DOC 2.0
+  url: https://api.gdeltproject.org/api/v2/doc/doc
+  kind: news
+  topics: [news, coverage-volume, tone, global]
+  access: news_search, news_search(mode="timeline")
+  notes: Free, global and near-real-time, with coverage-volume and tone timelines. Gives headlines only, so use fetch_page for full text.
+- id: google-news
+  name: Google News RSS
+  url: https://news.google.com
+  kind: news
+  topics: [news, recency]
+  access: news_search(source="googlenews")
+- id: techmeme
+  name: Techmeme
+  url: https://www.techmeme.com
+  rss: https://www.techmeme.com/feed.xml
+  kind: news
+  topics: [tech-news, what-is-trending, ai-news]
+  access: feeds_recent
+  notes: Shows which tech stories dominate the conversation right now.
+
+# ---------------------------------------------------------------- Marketing / platforms
+- id: meta-ad-library
+  name: Meta Ad Library
+  url: https://www.facebook.com/ads/library
+  kind: marketing
+  topics: [ads, competitors, issue-ads, creatives]
+  access: social_fetch("/v1/facebook/adLibrary/search/ads"), browser
+  notes: See which AI-related issue ads are running, who pays for them, and the creative. US issue ads include spend ranges.
+- id: google-ads-transparency
+  name: Google Ads Transparency Center
+  url: https://adstransparency.google.com
+  kind: marketing
+  topics: [ads, competitors, youtube-ads]
+  access: social_fetch("/v1/google/company/ads"), browser
+- id: tiktok-creative-center
+  name: TikTok Creative Center (trends, top ads, hashtags, sounds)
+  url: https://ads.tiktok.com/business/creativecenter
+  kind: marketing
+  topics: [tiktok-trends, hashtags, sounds, top-ads, hooks]
+  access: proxy apify (creative center actors), browser
+  notes: No public API. Layout was redesigned in 2026, so scrapers may break.
+- id: tiktok-ad-library
+  name: TikTok Ad Library
+  url: https://library.tiktok.com/ads
+  kind: marketing
+  topics: [ads, tiktok]
+  access: social_fetch("/v1/tiktok/ad-library/search")
+- id: google-trends
+  name: Google Trends
+  url: https://trends.google.com
+  kind: marketing
+  topics: [search-interest, trends, geography]
+  access: proxy apify (apify/google-trends-scraper), browser
+  notes: Official API is alpha and invite-only.
+- id: know-your-meme
+  name: Know Your Meme
+  url: https://knowyourmeme.com
+  kind: social
+  topics: [memes, formats, origins]
+  access: fetch_page
+- id: survey-subreddits
+  name: Subreddits that allow survey posts
+  url: https://www.reddit.com/r/SampleSize
+  kind: social
+  topics: [survey-recruitment, reddit]
+  access: social_fetch("/v1/reddit/subreddit/details"), fetch_page
+  notes: r/SampleSize, r/takemysurvey and r/SurveyExchange. Always check the subreddit rules first. Samples are non-representative.
+- id: ai-subreddits
+  name: AI-related subreddits
+  url: https://www.reddit.com/r/ControlProblem
+  kind: social
+  topics: [reddit, ai-discourse, sentiment]
+  access: social_fetch("/v1/reddit/search"), social_comments
+  notes: r/singularity (accelerationist-leaning), r/artificial, r/ControlProblem, r/ChatGPT, r/Futurology. Each has a very different audience.
+
+# ---------------------------------------------------------------- Survey design / panels
+- id: expected-parrot
+  name: Expected Parrot (EDSL / Coop)
+  url: https://www.expectedparrot.com
+  kind: panel
+  topics: [silicon-sampling, survey-simulation, llm-personas]
+  access: survey_simulate, survey_label
+  notes: Simulates survey responses with LLM personas across many models. Use it to pre-screen wording, never as a substitute for real respondents.
+- id: prolific
+  name: Prolific
+  url: https://www.prolific.com
+  kind: panel
+  topics: [human-respondents, online-panel]
+  access: manual (request_human)
+  notes: Opt-in panel with good attention quality. Bot checks were added in 2026. Not probability-based.
+- id: pew-methods
+  name: Pew – Writing survey questions
+  url: https://www.pewresearch.org/our-methods/u-s-surveys/writing-survey-questions/
+  kind: methods
+  topics: [survey-design, question-wording, order-effects]
+  access: fetch_page, get_guide("survey-writing")
+- id: aapor
+  name: AAPOR Best Practices
+  url: https://aapor.org/standards-and-ethics/best-practices/
+  kind: methods
+  topics: [survey-design, standards, transparency]
+  access: fetch_page
