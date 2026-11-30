@@ -49,11 +49,13 @@ def build_server(settings: Settings | None = None) -> FastMCP:
         middleware=[ProvenanceMiddleware(), CostGuardMiddleware()],
     )
 
-    from dracones_mcp.tools import core_tools, forums, papers
+    from dracones_mcp.tools import core_tools, forums, media, papers, social
 
     core_tools.register(mcp)
     forums.register(mcp)
     papers.register(mcp)
+    media.register(mcp)
+    social.register(mcp)
     _register_resources_and_prompts(mcp)
 
     disabled = set(ALL_TOOLSETS) - settings.enabled_toolsets

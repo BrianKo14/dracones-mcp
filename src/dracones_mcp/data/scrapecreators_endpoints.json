@@ -1,0 +1,3054 @@
+[
+ {
+  "path": "/v1/tiktok/profile",
+  "platform": "tiktok",
+  "summary": "Profile",
+  "desc": "Fetches public profile data for a TikTok user by their handle or user_id \u2014 useful for looking up a creator's identity, bio, and account stats. Returns a `user` object (display name, avatar URLs, bio/s",
+  "params": [
+   {
+    "name": "handle",
+    "required": false,
+    "desc": "TikTok handle. You can pass handle or user_id."
+   },
+   {
+    "name": "user_id",
+    "required": false,
+    "desc": "TikTok user id."
+   }
+  ]
+ },
+ {
+  "path": "/v1/tiktok/profile/region",
+  "platform": "tiktok",
+  "summary": "Profile Region",
+  "desc": "Returns the TikTok region code for a public profile, like `US` for United States or `MX` for Mexico.",
+  "params": [
+   {
+    "name": "handle",
+    "required": true,
+    "desc": "TikTok handle"
+   }
+  ]
+ },
+ {
+  "path": "/v1/tiktok/user/audience",
+  "platform": "tiktok",
+  "summary": "User's Audience Demographics",
+  "desc": "Retrieves audience demographic data for a TikTok user, showing where their followers are located by country. Returns `audienceLocations`, an array of objects each containing `country`, `countryCode`, ",
+  "params": [
+   {
+    "name": "handle",
+    "required": true,
+    "desc": "TikTok handle"
+   }
+  ]
+ },
+ {
+  "path": "/v1/tiktok/collection/videos",
+  "platform": "tiktok",
+  "summary": "Collection Videos",
+  "desc": "Fetches the videos saved in a public TikTok collection, which TikTok also calls a playlist. Pass the collection URL. Returns `videos` using TikTok's native web video object format, including `id`, `de",
+  "params": [
+   {
+    "name": "url",
+    "required": true,
+    "desc": "Public TikTok collection URL"
+   },
+   {
+    "name": "cursor",
+    "required": false,
+    "desc": "Cursor to get more videos. Use max_cursor from the previous response."
+   }
+  ]
+ },
+ {
+  "path": "/v3/tiktok/profile/videos",
+  "platform": "tiktok",
+  "summary": "Profile Videos",
+  "desc": "Fetches videos posted by a TikTok user, sortable by latest or most popular \u2014 use this to get a creator's video feed or TikToks. Returns `aweme_list`, an array of video objects each containing `aweme_i",
+  "params": [
+   {
+    "name": "handle",
+    "required": true,
+    "desc": "TikTok handle"
+   },
+   {
+    "name": "user_id",
+    "required": false,
+    "desc": "TikTok user id. Use this for faster responses."
+   },
+   {
+    "name": "sort_by",
+    "required": false,
+    "desc": "What to sort by",
+    "enum": [
+     "latest",
+     "popular"
+    ]
+   },
+   {
+    "name": "region",
+    "required": false,
+    "desc": "Country code passed to the profile-feed source. Defaults to US. If a profile should have videos but returns none, try another relevant two-l"
+   },
+   {
+    "name": "include_pinned",
+    "required": false,
+    "desc": "Whether to include pinned posts. Defaults to true. Set to false to exclude posts marked as pinned, including with trim=true. Keep this value"
+   },
+   {
+    "name": "trim",
+    "required": false,
+    "desc": "Set to true for a trimmed down version of the response"
+   },
+   {
+    "name": "max_cursor",
+    "required": false,
+    "desc": "Cursor to get more videos. Get 'max_cursor' from previous response."
+   }
+  ]
+ },
+ {
+  "path": "/v2/tiktok/video",
+  "platform": "tiktok",
+  "summary": "Video Info",
+  "desc": "Fetches detailed data for a single TikTok video by URL, including its metadata, engagement stats, and optionally its transcript/captions. Returns `aweme_detail` with `desc` (caption), `statistics` (pl",
+  "params": [
+   {
+    "name": "url",
+    "required": true,
+    "desc": "TikTok video or photo/slideshow URL"
+   },
+   {
+    "name": "region",
+    "required": false,
+    "desc": "Two-letter country code passed to the primary post source. Defaults to US. Try the creator's country if a post is unavailable. This does not"
+   },
+   {
+    "name": "get_transcript",
+    "required": false,
+    "desc": "Native captions are opt-in via get_transcript=true and are included in the existing base endpoint price. This detail endpoint does not use A"
+   },
+   {
+    "name": "trim",
+    "required": false,
+    "desc": "Set to true to get a trimmed response"
+   }
+  ]
+ },
+ {
+  "path": "/v1/tiktok/video/transcript",
+  "platform": "tiktok",
+  "summary": "Transcript",
+  "desc": "Extracts existing transcripts, captions, or subtitles from a TikTok video by URL. Returns id, url, and transcript (native captions are WEBVTT-formatted; AI fallback returns text). Also includes top-le",
+  "params": [
+   {
+    "name": "url",
+    "required": true,
+    "desc": "TikTok video URL"
+   },
+   {
+    "name": "language",
+    "required": false,
+    "desc": "Language of the transcript. 2 letter language code, ie 'en', 'es', 'fr', 'de', 'it', 'ja', 'ko', 'zh'"
+   },
+   {
+    "name": "allow_long_transcription",
+    "required": false,
+    "desc": "Paid opt-in, enabled only by the literal query value 'true' (allow_long_transcription=true). Defaults to false when omitted; other values do"
+   },
+   {
+    "name": "use_ai_as_fallback",
+    "required": false,
+    "desc": "Set to 'true' to use paid AI only when existing captions are unavailable. Defaults to false. By default, successful AI transcription of vide"
+   }
+  ]
+ },
+ {
+  "path": "/v1/tiktok/video/comments",
+  "platform": "tiktok",
+  "summary": "Comments",
+  "desc": "Fetches comments on a TikTok video by URL \u2014 useful for reading audience reactions, replies, and engagement. Returns `comments`, an array where each comment includes `text`, `digg_count` (likes), `repl",
+  "params": [
+   {
+    "name": "url",
+    "required": true,
+    "desc": "TikTok video URL"
+   },
+   {
+    "name": "trim",
+    "required": false,
+    "desc": "Set to true to get a trimmed response"
+   },
+   {
+    "name": "cursor",
+    "required": false,
+    "desc": "Cursor to get more comments. Get 'cursor' from previous response."
+   }
+  ]
+ },
+ {
+  "path": "/v1/tiktok/video/comment/replies",
+  "platform": "tiktok",
+  "summary": "Comment Replies",
+  "desc": "Fetches replies to a specific TikTok comment by its ID. Returns `comments`, an array of comment objects each with `text`, `user` info, and `create_time`. Paginate with `cursor` from the previous respo",
+  "params": [
+   {
+    "name": "comment_id",
+    "required": true,
+    "desc": "TikTok comment ID. This is the cid from the comments endpoint."
+   },
+   {
+    "name": "url",
+    "required": true,
+    "desc": "TikTok video URL. This is the url from the comments endpoint."
+   },
+   {
+    "name": "cursor",
+    "required": false,
+    "desc": "Cursor to get more replies. Get 'cursor' from previous response."
+   }
+  ]
+ },
+ {
+  "path": "/v1/tiktok/user/following",
+  "platform": "tiktok",
+  "summary": "Following",
+  "desc": "Retrieves the following list \u2014 accounts that a TikTok user follows \u2014 by their handle. Returns `followings`, an array of user objects each with `nickname`, `unique_id`, `uid`, `follower_count`, `follow",
+  "params": [
+   {
+    "name": "handle",
+    "required": true,
+    "desc": "TikTok handle"
+   },
+   {
+    "name": "trim",
+    "required": false,
+    "desc": "Set to true to get a trimmed response"
+   },
+   {
+    "name": "min_time",
+    "required": false,
+    "desc": "Used to paginate. Get 'min_time' from previous response."
+   }
+  ]
+ },
+ {
+  "path": "/v1/tiktok/user/followers",
+  "platform": "tiktok",
+  "summary": "Followers",
+  "desc": "Retrieves the follower list of a TikTok account by handle or user_id \u2014 useful for seeing who follows a creator or getting subscriber data. Returns `followers`, an array of user objects each with `nick",
+  "params": [
+   {
+    "name": "handle",
+    "required": false,
+    "desc": "TikTok handle"
+   },
+   {
+    "name": "user_id",
+    "required": false,
+    "desc": "User id. Use this for faster response times."
+   },
+   {
+    "name": "trim",
+    "required": false,
+    "desc": "Set to true to get a trimmed response"
+   },
+   {
+    "name": "min_time",
+    "required": false,
+    "desc": "Used to paginate. Get 'min_time' from previous response."
+   }
+  ]
+ },
+ {
+  "path": "/v1/tiktok/search/users",
+  "platform": "tiktok",
+  "summary": "Search Users",
+  "desc": "Searches for TikTok users by keyword or name \u2014 useful for finding creators or accounts matching a query. Returns `users`, an array of objects each containing `user_info` (nickname, unique_id, signatur",
+  "params": [
+   {
+    "name": "query",
+    "required": true,
+    "desc": "Search query for users"
+   },
+   {
+    "name": "trim",
+    "required": false,
+    "desc": "Set to true to get a trimmed response"
+   },
+   {
+    "name": "cursor",
+    "required": false,
+    "desc": "Cursor to get more users. Get 'cursor' from previous response."
+   }
+  ]
+ },
+ {
+  "path": "/v1/tiktok/search/suggestions",
+  "platform": "tiktok",
+  "summary": "Search Suggestions",
+  "desc": "Gets the autocomplete suggestions TikTok shows while someone is typing in search. Returns `suggestions`, a clean array of suggested search terms and the most useful metadata for each suggestion.",
+  "params": [
+   {
+    "name": "query",
+    "required": true,
+    "desc": "Search query to get suggestions for"
+   },
+   {
+    "name": "region",
+    "required": false,
+    "desc": "Region code for suggestions"
+   }
+  ]
+ },
+ {
+  "path": "/v1/tiktok/search/hashtag",
+  "platform": "tiktok",
+  "summary": "Search by Hashtag",
+  "desc": "Searches for TikTok videos under a specific hashtag \u2014 useful for finding content by topic or trend. Returns `aweme_list`, an array of video objects each with `aweme_id`, `desc` (caption), `statistics`",
+  "params": [
+   {
+    "name": "hashtag",
+    "required": true,
+    "desc": "Hashtag to search for (without #)"
+   },
+   {
+    "name": "region",
+    "required": false,
+    "desc": "Region the proxy will be set to. Note: this isn't going to grab you all tiktoks from this region, you're just setting the proxy there."
+   },
+   {
+    "name": "trim",
+    "required": false,
+    "desc": "Set to true to get a trimmed response"
+   },
+   {
+    "name": "cursor",
+    "required": false,
+    "desc": "Cursor to get more videos. Get 'cursor' from previous response."
+   }
+  ]
+ },
+ {
+  "path": "/v1/tiktok/search/keyword",
+  "platform": "tiktok",
+  "summary": "Search by Keyword",
+  "desc": "Searches for TikTok videos by keyword or phrase \u2014 the general video search across all of TikTok. Returns `search_item_list`, an array of objects each containing `aweme_info` with `aweme_id`, `desc` (c",
+  "params": [
+   {
+    "name": "query",
+    "required": true,
+    "desc": "Keyword to search for"
+   },
+   {
+    "name": "date_posted",
+    "required": false,
+    "desc": "Time Frame",
+    "enum": [
+     "yesterday",
+     "this-week",
+     "this-month",
+     "last-3-months",
+     "last-6-months",
+     "all-time"
+    ]
+   },
+   {
+    "name": "sort_by",
+    "required": false,
+    "desc": "Sort by",
+    "enum": [
+     "relevance",
+     "most-liked",
+     "date-posted"
+    ]
+   },
+   {
+    "name": "region",
+    "required": false,
+    "desc": "Note, this doesn't filter the tiktoks only in a specfic region, it puts the proxy there. Use it in case you want to scrape posts only availa"
+   },
+   {
+    "name": "trim",
+    "required": false,
+    "desc": "Set to true to get a trimmed response"
+   },
+   {
+    "name": "cursor",
+    "required": false,
+    "desc": "Cursor to get more videos. Get 'cursor' from previous response."
+   }
+  ]
+ },
+ {
+  "path": "/v1/tiktok/search/top",
+  "platform": "tiktok",
+  "summary": "Top Search",
+  "desc": "Searches TikTok's 'Top' results by query \u2014 returns both videos and photo carousels, unlike keyword search which only returns videos. Returns `items`, an array of objects each with `id`, `desc` (captio",
+  "params": [
+   {
+    "name": "query",
+    "required": true,
+    "desc": "Keyword to search for"
+   },
+   {
+    "name": "publish_time",
+    "required": false,
+    "desc": "Time Frame TikTok was posted",
+    "enum": [
+     "yesterday",
+     "this-week",
+     "this-month",
+     "last-3-months",
+     "last-6-months",
+     "all-time"
+    ]
+   },
+   {
+    "name": "sort_by",
+    "required": false,
+    "desc": "Sort by",
+    "enum": [
+     "relevance",
+     "most-liked",
+     "date-posted"
+    ]
+   },
+   {
+    "name": "region",
+    "required": false,
+    "desc": "Note, this doesn't filter the tiktoks only in a specfic region, it puts the proxy there. Use it in case you want to scrape posts only availa"
+   },
+   {
+    "name": "trim",
+    "required": false,
+    "desc": "Set to true to get a trimmed response"
+   },
+   {
+    "name": "cursor",
+    "required": false,
+    "desc": "Cursor to get more videos. Get 'cursor' from previous response."
+   }
+  ]
+ },
+ {
+  "path": "/v1/tiktok/song",
+  "platform": "tiktok",
+  "summary": "Get Song Details",
+  "desc": "Fetches detailed metadata for a specific TikTok sound or song by its clipId. Returns `music_info` with `title`, `author`, `album`, `duration`, `user_count` (number of videos using this sound), `play_u",
+  "params": [
+   {
+    "name": "clipId",
+    "required": true,
+    "desc": "This is a little confusing because this isn't songId like you'd think. It is the clipId. I guess because you can clip different portions of "
+   }
+  ]
+ },
+ {
+  "path": "/v1/tiktok/song/videos",
+  "platform": "tiktok",
+  "summary": "TikToks using Song",
+  "desc": "Fetches TikTok videos that use a specific sound or song, identified by its clipId. Returns `aweme_list`, an array of video objects each with `aweme_id`, `desc` (caption), `statistics` (play_count, dig",
+  "params": [
+   {
+    "name": "clipId",
+    "required": false,
+    "desc": "This is clipId. Can be found on a url like so: https://www.tiktok.com/music/That%27s-Who-I-Praise-7370375686554782506, where 737037568655478"
+   },
+   {
+    "name": "cursor",
+    "required": false,
+    "desc": "The cursor to get the next page of results."
+   }
+  ]
+ },
+ {
+  "path": "/v1/tiktok/get-trending-feed",
+  "platform": "tiktok",
+  "summary": "Trending Feed",
+  "desc": "Fetches TikTok's trending/For You feed for a given region \u2014 useful for discovering viral content and what's currently popular. Returns `aweme_list`, an array of video objects each with `aweme_id`, `de",
+  "params": [
+   {
+    "name": "region",
+    "required": true,
+    "desc": "Where you want the proxy to be. This doesn't mean that you will only see TikToks from this region, you will just see the content that isn't "
+   },
+   {
+    "name": "trim",
+    "required": false,
+    "desc": "Set to true to get a trimmed response."
+   }
+  ]
+ },
+ {
+  "path": "/v1/tiktok/user/showcase",
+  "platform": "tiktok",
+  "summary": "User Showcase",
+  "desc": "Fetches products featured in a TikTok user's public showcase \u2014 the products a creator promotes on their profile. Returns an array of product objects each with title, price, images, and shop details. U",
+  "params": [
+   {
+    "name": "handle",
+    "required": true,
+    "desc": "The handle of the user"
+   },
+   {
+    "name": "region",
+    "required": false,
+    "desc": "Region to put the proxy in. Non-US TikTok Shop regions are not reliable right now and may return limited or inconsistent showcase data. Sorr"
+   },
+   {
+    "name": "cursor",
+    "required": false,
+    "desc": "The cursor to the next page of products"
+   }
+  ]
+ },
+ {
+  "path": "/v1/instagram/profile",
+  "platform": "instagram",
+  "summary": "Profile",
+  "desc": "After recent Instagram changes, fetching creator metadata and posts requires several requests to Instagram, so this endpoint can be slower. If you only need profile details without posts, use [Basic P",
+  "params": [
+   {
+    "name": "handle",
+    "required": true,
+    "desc": "Instagram handle"
+   },
+   {
+    "name": "region",
+    "required": false,
+    "desc": "Two-letter country code (ASCII letters, case-insensitive), for example TH. When set, lookup attempts target only that country; Instagram may"
+   },
+   {
+    "name": "trim",
+    "required": false,
+    "desc": "Set to true to get a trimmed response"
+   }
+  ]
+ },
+ {
+  "path": "/v1/instagram/basic-profile",
+  "platform": "instagram",
+  "summary": "Basic Profile",
+  "desc": "Fetches a lightweight Instagram profile summary by user ID, returning username, full name, biography, profile picture URL, verification status, follower count, following count, media count, and accoun",
+  "params": [
+   {
+    "name": "userId",
+    "required": false,
+    "desc": "Instagram user id"
+   }
+  ]
+ },
+ {
+  "path": "/v2/instagram/user/posts",
+  "platform": "instagram",
+  "summary": "Posts",
+  "desc": "Returns a paginated feed of a user's public Instagram posts, including reels, photos, videos, and carousels. Each item includes media type, shortcode, caption text, like count, comment count, play cou",
+  "params": [
+   {
+    "name": "handle",
+    "required": true,
+    "desc": "Instagram handle"
+   },
+   {
+    "name": "region",
+    "required": false,
+    "desc": "Two-letter country code (ASCII letters, case-insensitive), for example TH. When set, lookup attempts target only that country; Instagram may"
+   },
+   {
+    "name": "require_play_counts",
+    "required": false,
+    "desc": "Only the literal query value 'true' enables this check. It requires play_count on each returned video post; a real 0 is valid. It does not r"
+   },
+   {
+    "name": "trim",
+    "required": false,
+    "desc": "Set to true to get a trimmed response"
+   },
+   {
+    "name": "next_max_id",
+    "required": false,
+    "desc": "Cursor to get next page of results."
+   }
+  ]
+ },
+ {
+  "path": "/v1/instagram/user/tagged-posts",
+  "platform": "instagram",
+  "summary": "User Tagged Posts",
+  "desc": "Returns up to 10 public posts per page from an Instagram user's Tagged tab. Each item is a flat post object with its shortcode, caption, media type, engagement counts, media URLs, and owner details. K",
+  "params": [
+   {
+    "name": "user_id",
+    "required": true,
+    "desc": "Numeric Instagram user ID."
+   },
+   {
+    "name": "cursor",
+    "required": false,
+    "desc": "Cursor returned by the previous response."
+   }
+  ]
+ },
+ {
+  "path": "/v1/instagram/user/reels",
+  "platform": "instagram",
+  "summary": "Reels",
+  "desc": "Returns a paginated list of a user's public Instagram reels (short-form videos). Each reel includes its shortcode, play count, like count, comment count, video versions with download URLs, thumbnail i",
+  "params": [
+   {
+    "name": "user_id",
+    "required": false,
+    "desc": "Instagram user id. Use this for faster response times."
+   },
+   {
+    "name": "handle",
+    "required": false,
+    "desc": "Instagram handle. Use user_id for faster response times."
+   },
+   {
+    "name": "region",
+    "required": false,
+    "desc": "Two-letter country code (ASCII letters, case-insensitive), for example TH. When set, lookup attempts target only that country; Instagram may"
+   },
+   {
+    "name": "require_play_counts",
+    "required": false,
+    "desc": "Only the literal query value 'true' enables this check. It requires a numeric, nonnegative play_count on every returned Reel, in both full r"
+   },
+   {
+    "name": "trim",
+    "required": false,
+    "desc": "Set to true for a trimmed down version of the response"
+   },
+   {
+    "name": "max_id",
+    "required": false,
+    "desc": "Max id to get more reels. Get 'max_id' from previous response."
+   }
+  ]
+ },
+ {
+  "path": "/v1/instagram/post",
+  "platform": "instagram",
+  "summary": "Post/Reel Info",
+  "desc": "Fetches detailed metadata for a single Instagram post or reel by shortcode or URL. Returns caption text, like count, comment count, video URL, video play count, video duration, display images, owner i",
+  "params": [
+   {
+    "name": "url",
+    "required": true,
+    "desc": "Instagram post or reel URL"
+   },
+   {
+    "name": "region",
+    "required": false,
+    "desc": "2 letter country code to set the proxy in"
+   },
+   {
+    "name": "trim",
+    "required": false,
+    "desc": "Set to true to get a trimmed response"
+   },
+   {
+    "name": "include_play_count",
+    "required": false,
+    "desc": "Set to false to omit `video_play_count` and skip its additional fetch for a faster response. Defaults to true."
+   }
+  ]
+ },
+ {
+  "path": "/v2/instagram/media/transcript",
+  "platform": "instagram",
+  "summary": "Transcript",
+  "desc": "Generates AI speech-to-text for an Instagram video post or reel. Returns a transcripts array containing each video's id, shortcode, and text; no speech can produce null entries. Each result also inclu",
+  "params": [
+   {
+    "name": "url",
+    "required": true,
+    "desc": "Instagram post or reel URL"
+   },
+   {
+    "name": "allow_long_transcription",
+    "required": false,
+    "desc": "Paid opt-in, enabled only by the literal query value 'true' (allow_long_transcription=true). Defaults to false when omitted; other values do"
+   }
+  ]
+ },
+ {
+  "path": "/v1/instagram/search",
+  "platform": "instagram",
+  "summary": "Search Instagram",
+  "desc": "This route first tries Instagram's anonymous native search. If that fails, it uses Google-indexed public results and returns source: google. Users, hashtags, places, and keyword suggestions depend on ",
+  "params": [
+   {
+    "name": "query",
+    "required": true,
+    "desc": "The username, hashtag, place, or keyword to search for."
+   }
+  ]
+ },
+ {
+  "path": "/v1/instagram/search/popular",
+  "platform": "instagram",
+  "summary": "Popular Search",
+  "desc": "Use this to explore an Instagram topic and the posts Instagram curates for it. It scrapes the public /popular/{query} page without requiring an Instagram login. The first page returns the topic title,",
+  "params": [
+   {
+    "name": "query",
+    "required": true,
+    "desc": "The Popular topic to search for."
+   },
+   {
+    "name": "cursor",
+    "required": false,
+    "desc": "The opaque cursor returned by the previous response. Use it with the same query to fetch the next page of posts."
+   }
+  ]
+ },
+ {
+  "path": "/v1/instagram/search/hashtag",
+  "platform": "instagram",
+  "summary": "Search Hashtag Posts",
+  "desc": "Use this when you know the exact hashtag and want Google-indexed public Instagram posts or reels, optional date filters, and pagination. It returns post details such as caption, engagement, owner, and",
+  "params": [
+   {
+    "name": "hashtag",
+    "required": true,
+    "desc": "The hashtag to search for. Include or omit the #."
+   },
+   {
+    "name": "date_posted",
+    "required": false,
+    "desc": "Only return Google-indexed posts found in this relative window.",
+    "enum": [
+     "last-hour",
+     "last-day",
+     "last-week",
+     "last-month",
+     "last-year"
+    ]
+   },
+   {
+    "name": "media_type",
+    "required": false,
+    "desc": "Use all to search public posts and reels, or reels to only return reels. Defaults to all.",
+    "enum": [
+     "all",
+     "reels"
+    ]
+   },
+   {
+    "name": "cursor",
+    "required": false,
+    "desc": "The cursor returned by the previous response. It is the next Google results page number and cannot exceed 11; cursor 12 or greater returns a"
+   }
+  ]
+ },
+ {
+  "path": "/v1/instagram/search/profiles",
+  "platform": "instagram",
+  "summary": "Search Instagram Profiles",
+  "desc": "Use this for Instagram-native profile lookup. It returns every account in Instagram's first ranked native result set, then performs bounded best-effort enrichment for the first 10 accounts to preserve",
+  "params": [
+   {
+    "name": "query",
+    "required": true,
+    "desc": "The profile name or username to search for."
+   }
+  ]
+ },
+ {
+  "path": "/v2/instagram/reels/search",
+  "platform": "instagram",
+  "summary": "Search Reels",
+  "desc": "Use this when you only want Google-indexed Instagram reels matching a keyword or phrase, with optional date filters and pagination. It returns reel media, engagement, owner, location, and audio detail",
+  "params": [
+   {
+    "name": "query",
+    "required": true,
+    "desc": "The keyword to search for"
+   },
+   {
+    "name": "date_posted",
+    "required": false,
+    "desc": "Google-indexed date window. Recent hour/day filters are not supported because Google does not index Instagram reels reliably enough in those",
+    "enum": [
+     "last-week",
+     "last-month",
+     "last-year"
+    ]
+   },
+   {
+    "name": "page",
+    "required": false,
+    "desc": "The page number to return. Must be between 1 and 11; page 12 or greater returns a 400 response."
+   }
+  ]
+ },
+ {
+  "path": "/v1/instagram/audio/reels",
+  "platform": "instagram",
+  "summary": "Get Reels By Audio Id",
+  "desc": "Fetches the reels Instagram exposes for an audio page like instagram.com/reels/audio/{audio_id}/. Pass the audio_id from that URL. Use cursor from the previous response to request the next page when I",
+  "params": [
+   {
+    "name": "audio_id",
+    "required": true,
+    "desc": "The audio id from the Instagram audio page URL."
+   },
+   {
+    "name": "cursor",
+    "required": false,
+    "desc": "Pagination cursor returned by Instagram from the previous response."
+   }
+  ]
+ },
+ {
+  "path": "/v1/instagram/reels/trending",
+  "platform": "instagram",
+  "summary": "Trending Reels",
+  "desc": "Discovers reels through Instagram's public Popular pages and current featured topics, with pagination handled internally. Each reel's actual publication timestamp is checked: posts older than seven da",
+  "params": []
+ },
+ {
+  "path": "/v2/instagram/post/comments",
+  "platform": "instagram",
+  "summary": "Comments",
+  "desc": "Retrieves comments on a public Instagram post or reel. Each comment includes the comment text, creation timestamp, reply count when Instagram provides it, and commenter details such as username, user ",
+  "params": [
+   {
+    "name": "url",
+    "required": true,
+    "desc": "The URL of the post or reel to get comments from"
+   },
+   {
+    "name": "include_replies",
+    "required": false,
+    "desc": "Set to true to include replies for every returned comment. Costs 15 credits when comments are returned, even if no replies are found; succes"
+   },
+   {
+    "name": "cursor",
+    "required": false,
+    "desc": "The cursor to get more comments. Get 'cursor' from previous response."
+   }
+  ]
+ },
+ {
+  "path": "/v1/instagram/post/comment/replies",
+  "platform": "instagram",
+  "summary": "Comment Replies",
+  "desc": "Retrieves the public replies to a specific Instagram comment. Pass the post or reel URL and the parent comment's `id` from the Comments endpoint. Returns reply text, timestamps, engagement counts, par",
+  "params": [
+   {
+    "name": "url",
+    "required": true,
+    "desc": "The Instagram post or reel URL"
+   },
+   {
+    "name": "comment_id",
+    "required": true,
+    "desc": "The parent comment ID from the Comments endpoint"
+   },
+   {
+    "name": "cursor",
+    "required": false,
+    "desc": "The cursor to get more replies. Get `cursor` from the previous response."
+   }
+  ]
+ },
+ {
+  "path": "/v1/instagram/user/highlights",
+  "platform": "instagram",
+  "summary": "Story Highlights",
+  "desc": "Returns up to 10 story highlight albums visible on Instagram without signing in. This is the available logged-out list, not a guarantee of every highlight on the account. Pagination is not available. ",
+  "params": [
+   {
+    "name": "user_id",
+    "required": false,
+    "desc": "Instagram user id. Use for faster response times."
+   },
+   {
+    "name": "handle",
+    "required": false,
+    "desc": "Instagram handle. Use user_id for faster response times."
+   }
+  ]
+ },
+ {
+  "path": "/v1/instagram/user/highlight/detail",
+  "platform": "instagram",
+  "summary": "Highlights Details",
+  "desc": "Returns a highlight's title, cover URL, user info and available stories from Instagram's public web source. Legacy metadata including created_at, media_count and media_ids is omitted; cover details, o",
+  "params": [
+   {
+    "name": "id",
+    "required": false,
+    "desc": "The ID of the highlight to get details for"
+   }
+  ]
+ },
+ {
+  "path": "/v1/instagram/profile/post-count",
+  "platform": "instagram",
+  "summary": "Profile Post Count",
+  "desc": "Returns the post count shown on a public Instagram profile. Use this endpoint when Profile returns media_count as null or edge_owner_to_timeline_media.count contains only the current batch size. This ",
+  "params": [
+   {
+    "name": "handle",
+    "required": true,
+    "desc": "Instagram handle"
+   },
+   {
+    "name": "allow_estimated",
+    "required": false,
+    "desc": "Set to true to return scaled estimates when Instagram abbreviates counts for profiles with more than 10,000 posts. Defaults to false; false "
+   }
+  ]
+ },
+ {
+  "path": "/v1/instagram/user/embed",
+  "platform": "instagram",
+  "summary": "Embed HTML",
+  "desc": "Returns the raw HTML embed snippet for an Instagram user's profile widget. The response contains a single html string that can be inserted into a webpage to render an embeddable Instagram profile card",
+  "params": [
+   {
+    "name": "handle",
+    "required": true,
+    "desc": "Instagram handle"
+   }
+  ]
+ },
+ {
+  "path": "/v1/youtube/channel",
+  "platform": "youtube",
+  "summary": "Channel Details",
+  "desc": "Retrieves comprehensive YouTube channel profile data including name, avatar images, subscriber count (subscribers), total video and view counts, join date, tags, and linked social accounts like Twitte",
+  "params": [
+   {
+    "name": "channelId",
+    "required": false,
+    "desc": "YouTube channel ID. Can pass a channelId, handle or url"
+   },
+   {
+    "name": "handle",
+    "required": false,
+    "desc": "YouTube channel handle. Can pass a channelId, handle or url"
+   },
+   {
+    "name": "url",
+    "required": false,
+    "desc": "YouTube channel URL. Can pass a channelId, handle or url"
+   }
+  ]
+ },
+ {
+  "path": "/v1/youtube/channel-videos",
+  "platform": "youtube",
+  "summary": "Channel Videos",
+  "desc": "Fetches a paginated list of videos uploaded by a YouTube channel, including each video's title, URL, thumbnail, view count (views), publish date, duration, and description. Supports sorting by latest ",
+  "params": [
+   {
+    "name": "channelId",
+    "required": false,
+    "desc": "YouTube channel ID"
+   },
+   {
+    "name": "handle",
+    "required": false,
+    "desc": "YouTube channel handle"
+   },
+   {
+    "name": "sort",
+    "required": false,
+    "desc": "Sort by latest or popular",
+    "enum": [
+     "latest",
+     "popular"
+    ]
+   },
+   {
+    "name": "includeExtras",
+    "required": false,
+    "desc": "This will get you the like + comment count and the description. To get the full details of the video, use the /v1/youtube/video endpoint. Ho"
+   },
+   {
+    "name": "continuationToken",
+    "required": false,
+    "desc": "Continuation token to get more videos. Get 'continuationToken' from previous response."
+   }
+  ]
+ },
+ {
+  "path": "/v1/youtube/channel/search",
+  "platform": "youtube",
+  "summary": "Channel Search",
+  "desc": "Search within one YouTube channel using YouTube's native channel search, not global search or local filtering of the channel's latest videos. Pass a handle with or without @ and a keyword query. Resul",
+  "params": [
+   {
+    "name": "handle",
+    "required": true,
+    "desc": "YouTube channel handle, with or without @."
+   },
+   {
+    "name": "query",
+    "required": true,
+    "desc": "Keywords to search within this channel."
+   },
+   {
+    "name": "continuationToken",
+    "required": false,
+    "desc": "Token from the previous response. Keep the same handle and query; stop when the token is null."
+   }
+  ]
+ },
+ {
+  "path": "/v1/youtube/channel/playlists",
+  "platform": "youtube",
+  "summary": "Channel Playlists",
+  "desc": "Fetches playlists from a YouTube channel's Playlists tab, including playlist ID, title, thumbnail, video count, channel info, playlist URL, and a continuationToken when YouTube has more results. Pass ",
+  "params": [
+   {
+    "name": "channelId",
+    "required": false,
+    "desc": "YouTube channel ID"
+   },
+   {
+    "name": "handle",
+    "required": false,
+    "desc": "YouTube channel handle"
+   },
+   {
+    "name": "continuationToken",
+    "required": false,
+    "desc": "Continuation token to get more playlists. Get 'continuationToken' from previous response."
+   }
+  ]
+ },
+ {
+  "path": "/v1/youtube/channel/community-posts",
+  "platform": "youtube",
+  "summary": "Channel Community Posts",
+  "desc": "Fetches community posts from a YouTube channel's Posts tab, including post ID, URL, content, images, attached video, like count, publish time, channel info, and a continuationToken when YouTube has mo",
+  "params": [
+   {
+    "name": "channelId",
+    "required": false,
+    "desc": "YouTube channel ID"
+   },
+   {
+    "name": "handle",
+    "required": false,
+    "desc": "YouTube channel handle"
+   },
+   {
+    "name": "continuationToken",
+    "required": false,
+    "desc": "Continuation token to get more community posts. Get 'continuationToken' from previous response."
+   }
+  ]
+ },
+ {
+  "path": "/v1/youtube/channel/shorts",
+  "platform": "youtube",
+  "summary": "Channel Shorts",
+  "desc": "Retrieves a paginated list of short-form videos (Shorts) from a YouTube channel, including each short's title, URL, view count (views), likes, comments, description, and publish date. publishDate is a",
+  "params": [
+   {
+    "name": "handle",
+    "required": false,
+    "desc": "Can pass channelId or handle"
+   },
+   {
+    "name": "channelId",
+    "required": false,
+    "desc": "Can pass channelId or handle"
+   },
+   {
+    "name": "sort",
+    "required": false,
+    "desc": "Sort by newest or popular",
+    "enum": [
+     "newest",
+     "popular"
+    ]
+   },
+   {
+    "name": "continuationToken",
+    "required": false,
+    "desc": "Continuation token to get more videos. Get 'continuationToken' from previous response."
+   }
+  ]
+ },
+ {
+  "path": "/v1/youtube/video",
+  "platform": "youtube",
+  "summary": "Video/Short Details",
+  "desc": "Fetches full details for a YouTube video or short, including title, description, thumbnail, view count (views), like count (likes), comment count, publish date, duration, genre, keywords, chapters, co",
+  "params": [
+   {
+    "name": "url",
+    "required": true,
+    "desc": "YouTube video or short URL"
+   },
+   {
+    "name": "language",
+    "required": false,
+    "desc": "Preferred response language (mapped to Accept-Language header; not guaranteed due to YouTube localization behavior). 2 letter language code,"
+   }
+  ]
+ },
+ {
+  "path": "/v1/youtube/video/transcript",
+  "platform": "youtube",
+  "summary": "Transcript",
+  "desc": "Retrieves publicly available captions, subtitles, or transcripts from a YouTube video or Short. Returns both a timestamped transcript array with start/end times and a plain-text version in transcript_",
+  "params": [
+   {
+    "name": "url",
+    "required": true,
+    "desc": "YouTube video or short URL"
+   },
+   {
+    "name": "language",
+    "required": false,
+    "desc": "Language code, ie 'en', 'es', 'fr' or 'en-US'. Overrides the default track selection unless original_audio=true. If omitted, prefers caption"
+   },
+   {
+    "name": "original_audio",
+    "required": false,
+    "desc": "Set to true to return captions only in the original spoken language identified by YouTube. Takes precedence over language. If the original a"
+   }
+  ]
+ },
+ {
+  "path": "/v1/youtube/video/sponsors",
+  "platform": "youtube",
+  "summary": "Video Sponsors",
+  "desc": "Experimental endpoint. Checks a YouTube video for the paid-promotion disclosure and infers likely sponsors/promoted brands from the public description, description links, promo-code text, and transcri",
+  "params": [
+   {
+    "name": "url",
+    "required": true,
+    "desc": "YouTube video or short URL"
+   },
+   {
+    "name": "language",
+    "required": false,
+    "desc": "2 letter language code used for transcript lookup, ie 'en', 'es', 'fr' etc."
+   }
+  ]
+ },
+ {
+  "path": "/v1/youtube/search",
+  "platform": "youtube",
+  "summary": "Search",
+  "desc": "Searches YouTube by keyword query and returns matching videos, channels, playlists, shorts, shelves, and live streams. Each video result includes title, URL, thumbnail, view count (views), publish dat",
+  "params": [
+   {
+    "name": "query",
+    "required": true,
+    "desc": "Search query. For stricter title matching, use YouTube's intitle: operator, for example intitle:\"Foursquare Swarm\". Quoted queries by themse"
+   },
+   {
+    "name": "uploadDate",
+    "required": false,
+    "desc": "Upload date",
+    "enum": [
+     "today",
+     "this_week",
+     "this_month",
+     "this_year"
+    ]
+   },
+   {
+    "name": "sortBy",
+    "required": false,
+    "desc": "Sort by",
+    "enum": [
+     "relevance",
+     "popular"
+    ]
+   },
+   {
+    "name": "type",
+    "required": false,
+    "desc": "Type of content to search for",
+    "enum": [
+     "videos",
+     "shorts",
+     "channels",
+     "playlists"
+    ]
+   },
+   {
+    "name": "duration",
+    "required": false,
+    "desc": "Duration of the video. Only applies to videos (not shorts).",
+    "enum": [
+     "under_3_min",
+     "between_3_and_20_min",
+     "over_20_min"
+    ]
+   },
+   {
+    "name": "region",
+    "required": false,
+    "desc": "2 letter country code of the country to put the proxy in."
+   },
+   {
+    "name": "includeExtras",
+    "required": false,
+    "desc": "This will get you the like + comment count and the description. To get the full details of the video, use the /v1/youtube/video endpoint. *T"
+   },
+   {
+    "name": "continuationToken",
+    "required": false,
+    "desc": "Continuation token to get more videos. Get 'continuationToken' from previous response."
+   }
+  ]
+ },
+ {
+  "path": "/v1/youtube/search/typeahead",
+  "platform": "youtube",
+  "summary": "Search Typeahead",
+  "desc": "Returns the live search suggestions YouTube displays while a user types. Each result includes the suggested text and whether it is a normal query or a channel. When YouTube returns a channel suggestio",
+  "params": [
+   {
+    "name": "query",
+    "required": true,
+    "desc": "Partial or complete YouTube search query"
+   }
+  ]
+ },
+ {
+  "path": "/v1/youtube/search/hashtag",
+  "platform": "youtube",
+  "summary": "Search by Hashtag",
+  "desc": "Searches YouTube for content matching a specific hashtag and returns matching videos with title, URL, thumbnail, view count (views), publish date, duration, and channel info. Supports pagination via c",
+  "params": [
+   {
+    "name": "hashtag",
+    "required": true,
+    "desc": "Hashtag to search for"
+   },
+   {
+    "name": "type",
+    "required": false,
+    "desc": "Search for all types of content or only shorts",
+    "enum": [
+     "all",
+     "shorts"
+    ]
+   },
+   {
+    "name": "continuationToken",
+    "required": false,
+    "desc": "Continuation token to get more videos. Get 'continuationToken' from previous response."
+   }
+  ]
+ },
+ {
+  "path": "/v1/youtube/video/comments",
+  "platform": "youtube",
+  "summary": "Comments",
+  "desc": "Fetches comments and replies from a YouTube video, including each comment's text content, author details, like count, reply count, and publish date. `publishedTime` is a best-effort ISO timestamp calc",
+  "params": [
+   {
+    "name": "url",
+    "required": true,
+    "desc": "YouTube video URL"
+   },
+   {
+    "name": "order",
+    "required": false,
+    "desc": "Order of comments",
+    "enum": [
+     "top",
+     "newest"
+    ]
+   },
+   {
+    "name": "continuationToken",
+    "required": false,
+    "desc": "Continuation token to get more comments. Get 'continuationToken' from previous response."
+   }
+  ]
+ },
+ {
+  "path": "/v1/youtube/video/comment/replies",
+  "platform": "youtube",
+  "summary": "Comment Replies",
+  "desc": "Fetches replies to a specific comment on a YouTube video, including each reply's text content, author details (name, channel ID, avatar, verified/creator status), like count, and publish date. Require",
+  "params": [
+   {
+    "name": "continuationToken",
+    "required": true,
+    "desc": "Continuation token for the comment replies. Use 'repliesContinuationToken' from the Comments endpoint, or 'continuationToken' from a previou"
+   }
+  ]
+ },
+ {
+  "path": "/v1/youtube/shorts/trending",
+  "platform": "youtube",
+  "summary": "Trending Shorts",
+  "desc": "Fetches approximately 48 currently trending YouTube Shorts (viral/popular short-form videos) per call, returning each short's title, URL, thumbnail, view count (views), like count (likes), comment cou",
+  "params": []
+ },
+ {
+  "path": "/v1/youtube/playlist",
+  "platform": "youtube",
+  "summary": "Playlist",
+  "desc": "Retrieves a page of videos in a YouTube playlist, including each video's title, URL, thumbnail, duration, and channel. Accepts the playlist ID found in the 'list' URL parameter. The first page include",
+  "params": [
+   {
+    "name": "playlist_id",
+    "required": true,
+    "desc": "The ID of the YouTube playlist. In the YouTube URL it will be the 'list' parameter."
+   },
+   {
+    "name": "continuationToken",
+    "required": false,
+    "desc": "Token from the previous response to get the next page. Omit for the first page. Stop when the returned continuationToken is null."
+   }
+  ]
+ },
+ {
+  "path": "/v1/youtube/community-post",
+  "platform": "youtube",
+  "summary": "Community Post Details",
+  "desc": "Retrieves the full details of a YouTube community post, including its text content, attached images, like count, publish date, and associated channel info. Also returns a linked video if the post incl",
+  "params": [
+   {
+    "name": "url",
+    "required": true,
+    "desc": "The URL of the YouTube community post to get"
+   }
+  ]
+ },
+ {
+  "path": "/v1/rumble/search",
+  "platform": "rumble",
+  "summary": "Search",
+  "desc": "Searches Rumble videos by keyword. Returns matching videos and shorts with title, URL, thumbnail, channel, published date, viewCountText, viewCountInt, and a numeric cursor for the next page.",
+  "params": [
+   {
+    "name": "query",
+    "required": true,
+    "desc": "Search query."
+   },
+   {
+    "name": "cursor",
+    "required": false,
+    "desc": "Cursor from the previous response. This is the next page number, like 2 or 3."
+   }
+  ]
+ },
+ {
+  "path": "/v1/rumble/channel/videos",
+  "platform": "rumble",
+  "summary": "Channel Videos",
+  "desc": "Gets videos from a Rumble channel by handle or URL. Returns channel metadata, videos, shorts, and a numeric cursor for the next page.",
+  "params": [
+   {
+    "name": "handle",
+    "required": false,
+    "desc": "Rumble channel handle. If you'd prefer to use the URL instead, use the url parameter."
+   },
+   {
+    "name": "url",
+    "required": false,
+    "desc": "Rumble channel URL. If you'd prefer to use the handle instead, use the handle parameter."
+   },
+   {
+    "name": "cursor",
+    "required": false,
+    "desc": "Cursor from the previous response. This is the next page number, like 2 or 3."
+   }
+  ]
+ },
+ {
+  "path": "/v1/rumble/video",
+  "platform": "rumble",
+  "summary": "Video",
+  "desc": "Gets Rumble video details by URL. Returns title, description, thumbnail, channel, publish date, view count, likes, dislikes, captions, and media metadata when available.",
+  "params": [
+   {
+    "name": "url",
+    "required": true,
+    "desc": "Rumble video URL."
+   }
+  ]
+ },
+ {
+  "path": "/v1/rumble/video/transcript",
+  "platform": "rumble",
+  "summary": "Transcript",
+  "desc": "Gets a Rumble video's transcript when captions are available. If Rumble does not expose captions for the video, transcript will be null and you will not be charged. Returned native captions cost 1 cre",
+  "params": [
+   {
+    "name": "url",
+    "required": true,
+    "desc": "Rumble video URL."
+   }
+  ]
+ },
+ {
+  "path": "/v1/rumble/video/comments",
+  "platform": "rumble",
+  "summary": "Comments",
+  "desc": "Gets all top level comments for a Rumble video by URL. Returns comment text, author, createdAt, createdAtText, likeCount, dislikeCount, and replyCount when comment bodies are public. If Rumble require",
+  "params": [
+   {
+    "name": "url",
+    "required": true,
+    "desc": "Rumble video URL."
+   }
+  ]
+ },
+ {
+  "path": "/v1/linkedin/profile",
+  "platform": "linkedin",
+  "summary": "Person's Profile",
+  "desc": "Retrieves a person's public LinkedIn profile data, including their name, photo, location, follower count (followers), about/bio summary, recent posts, work experience, education, articles, activity fe",
+  "params": [
+   {
+    "name": "url",
+    "required": true,
+    "desc": "The URL of the LinkedIn profile to get"
+   }
+  ]
+ },
+ {
+  "path": "/v1/linkedin/company",
+  "platform": "linkedin",
+  "summary": "Company Page",
+  "desc": "Fetches a LinkedIn company page with details including name, description, logo, cover image, slogan, location, headquarters, employee count (headcount/staff size), website, industry, company type, fou",
+  "params": [
+   {
+    "name": "url",
+    "required": true,
+    "desc": "The URL of the LinkedIn company page to get"
+   }
+  ]
+ },
+ {
+  "path": "/v1/linkedin/company/posts",
+  "platform": "linkedin",
+  "summary": "Company Posts",
+  "desc": "Retrieves paginated posts from a LinkedIn company or school page, including each post's URL, ID, publication date, and full text content. Accepts /company/ and /school/ URLs, such as https://www.linke",
+  "params": [
+   {
+    "name": "url",
+    "required": true,
+    "desc": "The LinkedIn company (/company/) or school (/school/) page URL, for example https://www.linkedin.com/school/oxfordsbs/"
+   },
+   {
+    "name": "page",
+    "required": false,
+    "desc": "The page number to get"
+   }
+  ]
+ },
+ {
+  "path": "/v1/linkedin/search/posts",
+  "platform": "linkedin",
+  "summary": "Search Posts",
+  "desc": "Finds public LinkedIn posts, feed updates, and Pulse articles by keyword using Google Search, then returns post details such as description, author, media, images, like count, comment count, and publi",
+  "params": [
+   {
+    "name": "query",
+    "required": true,
+    "desc": "Keyword or phrase to search for in public LinkedIn posts"
+   },
+   {
+    "name": "date_posted",
+    "required": false,
+    "desc": "Date posted filter based on Google-indexed results",
+    "enum": [
+     "last-hour",
+     "last-day",
+     "last-week",
+     "last-month",
+     "last-year"
+    ]
+   },
+   {
+    "name": "cursor",
+    "required": false,
+    "desc": "The cursor returned from the previous response. The maximum cursor is 11; cursor 12 or greater returns a 400 response."
+   }
+  ]
+ },
+ {
+  "path": "/v1/linkedin/post",
+  "platform": "linkedin",
+  "summary": "Post",
+  "desc": "Fetches a single LinkedIn post or article, returning the title, headline, full description text, author info with follower count, publication date, like count (reactions), comment count, and individua",
+  "params": [
+   {
+    "name": "url",
+    "required": true,
+    "desc": "The URL of the LinkedIn post to get"
+   }
+  ]
+ },
+ {
+  "path": "/v1/linkedin/post/transcript",
+  "platform": "linkedin",
+  "summary": "Post Transcript",
+  "desc": "Fetches the transcript from a LinkedIn post video when LinkedIn exposes one publicly. Returns null with transcriptNotAvailable when the post has no transcript, and only deducts credits when a transcri",
+  "params": [
+   {
+    "name": "url",
+    "required": true,
+    "desc": "The URL of the LinkedIn post to get the transcript from"
+   }
+  ]
+ },
+ {
+  "path": "/v1/facebook/profile",
+  "platform": "facebook",
+  "summary": "Profile",
+  "desc": "Retrieves public Facebook page details including category, address, email, phone, website, services, priceRange, rating, likeCount, talkingAboutCount, and followerCount. talkingAboutCount is nullable ",
+  "params": [
+   {
+    "name": "url",
+    "required": true,
+    "desc": "Facebook profile URL"
+   },
+   {
+    "name": "get_business_hours",
+    "required": false,
+    "desc": "Get the business's hours"
+   },
+   {
+    "name": "include_gated_profile",
+    "required": false,
+    "desc": "When true, returns limited public fields for gated or age-restricted profiles. Ignored for normal public profiles \u2014 those still return the f"
+   }
+  ]
+ },
+ {
+  "path": "/v1/facebook/profile/reels",
+  "platform": "facebook",
+  "summary": "Profile Reels",
+  "desc": "Fetches up to 10 reels per request from a public Facebook page. Each reel includes id, post_id, url, view_count, description, creation_time, video_url, thumbnail, play_time_in_ms, and music details. v",
+  "params": [
+   {
+    "name": "url",
+    "required": true,
+    "desc": "Facebook page URL"
+   },
+   {
+    "name": "next_page_id",
+    "required": false,
+    "desc": "To paginate through to the next page"
+   },
+   {
+    "name": "cursor",
+    "required": false,
+    "desc": "To paginate through to the next page"
+   }
+  ]
+ },
+ {
+  "path": "/v1/facebook/search/videos",
+  "platform": "facebook",
+  "summary": "Search Videos",
+  "desc": "Searches Facebook's native public video search without a logged-in account and returns matching videos and Reels. This is not Google-indexed discovery or general Facebook text/photo-post search. Resul",
+  "params": [
+   {
+    "name": "query",
+    "required": true,
+    "desc": "The keyword or phrase to search for"
+   },
+   {
+    "name": "cursor",
+    "required": false,
+    "desc": "The opaque cursor returned by the previous response. Keep the query unchanged when paginating. Stop when cursor is null or has_more is false"
+   }
+  ]
+ },
+ {
+  "path": "/v1/facebook/profile/photos",
+  "platform": "facebook",
+  "summary": "Profile Photos",
+  "desc": "Fetches photos from a public Facebook page with pagination support. Each photo includes photo_id, accessibility_caption, viewer_image with uri, height, and width, plus a thumbnail and direct url. Pagi",
+  "params": [
+   {
+    "name": "url",
+    "required": true,
+    "desc": "Facebook page URL"
+   },
+   {
+    "name": "next_page_id",
+    "required": false,
+    "desc": "To paginate through to the next page"
+   },
+   {
+    "name": "cursor",
+    "required": false,
+    "desc": "To paginate through to the next page"
+   }
+  ]
+ },
+ {
+  "path": "/v1/facebook/profile/posts",
+  "platform": "facebook",
+  "summary": "Profile Posts",
+  "desc": "Returns publicly visible Facebook profile posts, limited to 3 posts per page due to API limitations. Each post includes id, text, url, reactionCount, commentCount, publishTime, videoDetails with sdUrl",
+  "params": [
+   {
+    "name": "url",
+    "required": false,
+    "desc": "Facebook profile URL"
+   },
+   {
+    "name": "pageId",
+    "required": false,
+    "desc": "Facebook profile page id"
+   },
+   {
+    "name": "cursor",
+    "required": false,
+    "desc": "To paginate through the posts"
+   }
+  ]
+ },
+ {
+  "path": "/v1/facebook/post",
+  "platform": "facebook",
+  "summary": "Post",
+  "desc": "Retrieves a single public Facebook post or reel by URL. Use one request per reel, passing its returned /reel/ URL from /v1/facebook/profile/reels, to retrieve available like_count, reaction_counts, co",
+  "params": [
+   {
+    "name": "url",
+    "required": true,
+    "desc": "The URL of the post to get"
+   },
+   {
+    "name": "allow_long_transcription",
+    "required": false,
+    "desc": "Paid opt-in, enabled only by the literal query value 'true' (allow_long_transcription=true). Defaults to false when omitted; other values do"
+   },
+   {
+    "name": "get_transcript",
+    "required": false,
+    "desc": "Transcription is opt-in via get_transcript=true. Default short AI (up to 120 seconds, inclusive) is included in the existing base endpoint p"
+   }
+  ]
+ },
+ {
+  "path": "/v1/facebook/post/transcript",
+  "platform": "facebook",
+  "summary": "Transcript",
+  "desc": "Returns the transcript text for a Facebook video post or reel. Existing transcripts or native captions are used first and cost 1 credit only when returned. Otherwise the public video is transcribed us",
+  "params": [
+   {
+    "name": "url",
+    "required": true,
+    "desc": "Facebook post URL"
+   },
+   {
+    "name": "allow_long_transcription",
+    "required": false,
+    "desc": "Paid opt-in, enabled only by the literal query value 'true' (allow_long_transcription=true). Defaults to false when omitted; other values do"
+   }
+  ]
+ },
+ {
+  "path": "/v1/facebook/post/comments",
+  "platform": "facebook",
+  "summary": "Comments",
+  "desc": "Fetches comments from a Facebook post or reel with cursor-based pagination. Each comment includes id, text, created_at, reply_count, reaction_count, and author details with name and profile_picture. T",
+  "params": [
+   {
+    "name": "url",
+    "required": false,
+    "desc": "Facebook post URL (or reel URL)"
+   },
+   {
+    "name": "feedback_id",
+    "required": false,
+    "desc": "Using feedback_id (instead of url) will *really* speed up the request. You can get the feedback_id when you make a request to /v1/facebook/p"
+   },
+   {
+    "name": "sort",
+    "required": false,
+    "desc": "Defaults to most_relevant, which can filter comments. Set sort=all to request Facebook's unfiltered view; this does not guarantee every coun",
+    "enum": [
+     "most_relevant",
+     "all"
+    ]
+   },
+   {
+    "name": "cursor",
+    "required": false,
+    "desc": "Cursor from the previous response to get more comments. Keep the same sort on every cursor page."
+   }
+  ]
+ },
+ {
+  "path": "/v1/facebook/post/comment/replies",
+  "platform": "facebook",
+  "summary": "Comment Replies",
+  "desc": "Get the replies to a comment with cursor-based pagination. Each reply includes an attachments array for image, GIF, video and sticker media that Facebook returns, with type, id, url, preview_url, widt",
+  "params": [
+   {
+    "name": "feedback_id",
+    "required": true,
+    "desc": "The *feedback_id* of the comment. Be careful, this is not the comment id. You can get the feedback_id from the /v1/facebook/post/comments en"
+   },
+   {
+    "name": "expansion_token",
+    "required": true,
+    "desc": "Pass the comment's complete, fresh expansion_token from /v1/facebook/post/comments with sort=all for unfiltered replies. Do not reuse a toke"
+   },
+   {
+    "name": "cursor",
+    "required": false,
+    "desc": "The cursor to paginate to the next page"
+   }
+  ]
+ },
+ {
+  "path": "/v1/facebook/group",
+  "platform": "facebook",
+  "summary": "Facebook Group Info",
+  "desc": "Fetches the public information shown on a Facebook group's About page, including its description, privacy and visibility, member and activity counts, categories, administrators and moderators when Fac",
+  "params": [
+   {
+    "name": "url",
+    "required": false,
+    "desc": "The Facebook group URL. Group sub-page URLs such as /about work too."
+   },
+   {
+    "name": "group_id",
+    "required": false,
+    "desc": "The numeric Facebook group ID. Provide this instead of url if you already have it."
+   }
+  ]
+ },
+ {
+  "path": "/v1/facebook/group/posts",
+  "platform": "facebook",
+  "summary": "Facebook Group Posts",
+  "desc": "Fetches posts from a public Facebook group, limited to 3 posts per page due to API limitations. Each post includes id, text, url, reactionCount, commentCount, publishTime, videoDetails, and topComment",
+  "params": [
+   {
+    "name": "url",
+    "required": false,
+    "desc": "The URL of the group"
+   },
+   {
+    "name": "group_id",
+    "required": false,
+    "desc": "The ID of the group"
+   },
+   {
+    "name": "sort_by",
+    "required": false,
+    "desc": "How to sort the posts. Defaults to CHRONOLOGICAL.",
+    "enum": [
+     "TOP_POSTS",
+     "RECENT_ACTIVITY",
+     "CHRONOLOGICAL",
+     "CHRONOLOGICAL_LISTINGS"
+    ]
+   },
+   {
+    "name": "cursor",
+    "required": false,
+    "desc": "The cursor to paginate to the next page"
+   }
+  ]
+ },
+ {
+  "path": "/v1/facebook/event/details",
+  "platform": "facebook",
+  "summary": "Event Details",
+  "desc": "Get a specific event by its URL or id",
+  "params": [
+   {
+    "name": "id",
+    "required": false,
+    "desc": "The ID of the event"
+   },
+   {
+    "name": "url",
+    "required": false,
+    "desc": "The URL of the event"
+   }
+  ]
+ },
+ {
+  "path": "/v1/facebook/adLibrary/ad",
+  "platform": "facebook",
+  "summary": "Ad Details",
+  "desc": "Retrieves detailed information about a specific Facebook ad by its ID or URL. Returns adArchiveID, pageName, isActive, startDate, endDate, and a snapshot containing body, images, videos, display_forma",
+  "params": [
+   {
+    "name": "id",
+    "required": false,
+    "desc": "Facebook Ad Id"
+   },
+   {
+    "name": "url",
+    "required": false,
+    "desc": "Facebook Ad URL"
+   },
+   {
+    "name": "allow_long_transcription",
+    "required": false,
+    "desc": "Paid opt-in, enabled only by the literal query value 'true' (allow_long_transcription=true). Defaults to false when omitted; other values do"
+   },
+   {
+    "name": "get_transcript",
+    "required": false,
+    "desc": "Transcription is opt-in via get_transcript=true. Default short AI (up to 120 seconds, inclusive) is included in the existing base endpoint p"
+   },
+   {
+    "name": "trim",
+    "required": false,
+    "desc": "Set to true for a trimmed down version of the response"
+   }
+  ]
+ },
+ {
+  "path": "/v1/facebook/adLibrary/ad/transcript",
+  "platform": "facebook",
+  "summary": "Ad Transcript",
+  "desc": "Retrieves a transcript for a Facebook Ad Library video ad by ID or URL. Returned native captions cost 1 credit. Otherwise the public video URL is transcribed with AI. If the ad has no video or no tran",
+  "params": [
+   {
+    "name": "id",
+    "required": false,
+    "desc": "Facebook Ad Id"
+   },
+   {
+    "name": "url",
+    "required": false,
+    "desc": "Facebook Ad URL"
+   },
+   {
+    "name": "allow_long_transcription",
+    "required": false,
+    "desc": "Paid opt-in, enabled only by the literal query value 'true' (allow_long_transcription=true). Defaults to false when omitted; other values do"
+   }
+  ]
+ },
+ {
+  "path": "/v1/facebook/adLibrary/search/ads",
+  "platform": "facebook",
+  "summary": "Search",
+  "desc": "Searches the Meta Ad Library by keyword and returns matching ads. Supports filtering by language with a 2-letter code such as EN or ES. Each result includes ad_archive_id, page_name, is_active, publis",
+  "params": [
+   {
+    "name": "query",
+    "required": true,
+    "desc": "Keyword to search for"
+   },
+   {
+    "name": "sort_by",
+    "required": false,
+    "desc": "Sort by impressions (high to low), or Most Recent (relevancy_monthly_grouped). Defaults to impressions.",
+    "enum": [
+     "total_impressions",
+     "relevancy_monthly_grouped"
+    ]
+   },
+   {
+    "name": "search_type",
+    "required": false,
+    "desc": "If you want to search by exact phrase or not",
+    "enum": [
+     "keyword_unordered",
+     "keyword_exact_phrase"
+    ]
+   },
+   {
+    "name": "ad_type",
+    "required": false,
+    "desc": "Search for all ads or only political and issue ads",
+    "enum": [
+     "all",
+     "political_and_issue_ads"
+    ]
+   },
+   {
+    "name": "country",
+    "required": false,
+    "desc": "This can only be one country. It has to be the 2 letter code for the country. It defaults to ALL."
+   },
+   {
+    "name": "language",
+    "required": false,
+    "desc": "Language to filter ads on. Needs to be a 2 letter language code, such as EN, ES, or FR."
+   },
+   {
+    "name": "status",
+    "required": false,
+    "desc": "Status of the ad. Defaults to ACTIVE.",
+    "enum": [
+     "ALL",
+     "ACTIVE",
+     "INACTIVE"
+    ]
+   },
+   {
+    "name": "media_type",
+    "required": false,
+    "desc": "Media type of the ad. Defaults to ALL. Meme just means the ad has text and an image. No clue why they call it meme.",
+    "enum": [
+     "ALL",
+     "IMAGE",
+     "VIDEO",
+     "MEME",
+     "IMAGE_AND_MEME",
+     "NONE"
+    ]
+   },
+   {
+    "name": "start_date",
+    "required": false,
+    "desc": "Impressions start date. Needs to be in YYYY-MM-DD format."
+   },
+   {
+    "name": "end_date",
+    "required": false,
+    "desc": "Impressions end date. Needs to be in YYYY-MM-DD format."
+   },
+   {
+    "name": "trim",
+    "required": false,
+    "desc": "Set to true for a trimmed down version of the response"
+   },
+   {
+    "name": "cursor",
+    "required": false,
+    "desc": "Cursor to paginate through results"
+   }
+  ]
+ },
+ {
+  "path": "/v1/facebook/adLibrary/company/ads",
+  "platform": "facebook",
+  "summary": "Company Ads",
+  "desc": "Fetches all ads currently running for a specific company from the Meta Ad Library. Use pageId to target the correct company. companyName is only a convenience: we look up the Page for you, which can s",
+  "params": [
+   {
+    "name": "pageId",
+    "required": false,
+    "desc": "The intended company's Facebook Page ID. Use pageId for accurate Page selection instead of relying on the companyName lookup. You can get it"
+   },
+   {
+    "name": "companyName",
+    "required": false,
+    "desc": "Company name for a convenience lookup. We look up the Page for you, but the match may not be the company you intended and can lead to inaccu"
+   },
+   {
+    "name": "country",
+    "required": false,
+    "desc": "This can only be one country. It has to be the 2 letter code for the country. It defaults to ALL."
+   },
+   {
+    "name": "status",
+    "required": false,
+    "desc": "Status of the ad. Defaults to ACTIVE.",
+    "enum": [
+     "ALL",
+     "ACTIVE",
+     "INACTIVE"
+    ]
+   },
+   {
+    "name": "media_type",
+    "required": false,
+    "desc": "Media type of the ad. Defaults to ALL. Meme refers to ads with image and text. Not sure why they call it meme.",
+    "enum": [
+     "ALL",
+     "IMAGE",
+     "VIDEO",
+     "MEME",
+     "IMAGE_AND_MEME",
+     "NONE"
+    ]
+   },
+   {
+    "name": "language",
+    "required": false,
+    "desc": "Language to filter ads on. Needs to be 2 letter language code, ie EN, ES, FR, etc"
+   },
+   {
+    "name": "sort_by",
+    "required": false,
+    "desc": "Sort by impressions (high to low), or Most Recent (relevancy_monthly_grouped). Defaults to impressions.",
+    "enum": [
+     "total_impressions",
+     "relevancy_monthly_grouped"
+    ]
+   },
+   {
+    "name": "start_date",
+    "required": false,
+    "desc": "Start date to search for. Format: YYYY-MM-DD"
+   },
+   {
+    "name": "end_date",
+    "required": false,
+    "desc": "End date to search for. Format: YYYY-MM-DD"
+   },
+   {
+    "name": "trim",
+    "required": false,
+    "desc": "Set to true for a trimmed down version of the response"
+   },
+   {
+    "name": "cursor",
+    "required": false,
+    "desc": "Cursor to paginate through results"
+   }
+  ]
+ },
+ {
+  "path": "/v1/facebook/adLibrary/search/companies",
+  "platform": "facebook",
+  "summary": "Search for Companies",
+  "desc": "Searches for companies by name in the Meta Ad Library and returns their page IDs for use with other ad library endpoints. Each result includes page_id, name, category, likes, verification status, and ",
+  "params": [
+   {
+    "name": "query",
+    "required": true,
+    "desc": "Keyword to search for"
+   }
+  ]
+ },
+ {
+  "path": "/v1/tiktok/ad-library/search",
+  "platform": "tiktok",
+  "summary": "Ad Library Search",
+  "desc": "Searches TikTok's public Ads Library using either query for a general search or advertiser_name for advertiser-specific results. Advertiser-name searches resolve the name through TikTok's advertiser t",
+  "params": [
+   {
+    "name": "query",
+    "required": false,
+    "desc": "General ad search. Provide either query or advertiser_name, not both."
+   },
+   {
+    "name": "advertiser_name",
+    "required": false,
+    "desc": "Advertiser name to resolve through TikTok's typeahead and search by advertiser entity. Falls back to TikTok's name search when no entity mat"
+   },
+   {
+    "name": "adv_biz_ids",
+    "required": false,
+    "desc": "TikTok advertiser business ID from a See all ads link. Use it with advertiser_name to pin the exact advertiser. Required companion: advertis"
+   },
+   {
+    "name": "start_time",
+    "required": false,
+    "desc": "Inclusive lower bound for the ad's last shown date; end_time is the inclusive upper bound. Supply start_time and end_time together as positi"
+   },
+   {
+    "name": "end_time",
+    "required": false,
+    "desc": "Inclusive upper bound for the ad's last shown date; start_time is the inclusive lower bound. Supply start_time and end_time together as posi"
+   },
+   {
+    "name": "region",
+    "required": false,
+    "desc": "Filter by the ad's targeting/delivery country, not the advertiser's registration country. Omitted region defaults to all supported countries",
+    "enum": [
+     "all",
+     "AT",
+     "BE",
+     "BG",
+     "BR",
+     "CH",
+     "CY",
+     "CZ",
+     "DE",
+     "DK",
+     "EE",
+     "ES",
+     "FI",
+     "FR",
+     "GB",
+     "GR",
+     "HR",
+     "HU",
+     "IE",
+     "IS",
+     "IT",
+     "LI",
+     "LT",
+     "LU",
+     "LV",
+     "MT",
+     "NL",
+     "NO",
+     "PL",
+     "PT",
+     "RO",
+     "SE",
+     "SI",
+     "SK",
+     "TR"
+    ]
+   },
+   {
+    "name": "cursor",
+    "required": false,
+    "desc": "Opaque cursor returned from the previous response. Repeat the same query or advertiser_name, adv_biz_ids when used, and any explicit start_t"
+   }
+  ]
+ },
+ {
+  "path": "/v1/tiktok/ad-library/ad",
+  "platform": "tiktok",
+  "summary": "Ad Library Ad",
+  "desc": "Fetches one TikTok ad by ID or URL. It first checks Creative Center Top Ads (ads.tiktok.com), then TikTok's public transparency Ads Library (library.tiktok.com) when the ID is not a Top Ads material. ",
+  "params": [
+   {
+    "name": "ad_id",
+    "required": true,
+    "desc": "Creative Center Top Ads material ID or URL, or a public Ads Library ad ID or library.tiktok.com detail URL."
+   }
+  ]
+ },
+ {
+  "path": "/v1/google/company/ads",
+  "platform": "google",
+  "summary": "Company Ads",
+  "desc": "Fetches public company ads by domain or advertiser_id. The default list includes IDs, previews, and firstShown/lastShown when available, at 1 credit per request. firstShown can be null in /v1/google/a",
+  "params": [
+   {
+    "name": "domain",
+    "required": false,
+    "desc": "The domain of the company"
+   },
+   {
+    "name": "advertiser_id",
+    "required": false,
+    "desc": "The advertiser id of the company"
+   },
+   {
+    "name": "topic",
+    "required": false,
+    "desc": "The topic to search for. If you search for 'political', you will also need to pass a 'region', like 'US' or 'AU'",
+    "enum": [
+     "all",
+     "political"
+    ]
+   },
+   {
+    "name": "region",
+    "required": false,
+    "desc": "The region to search for. Defaults to anywhere"
+   },
+   {
+    "name": "start_date",
+    "required": false,
+    "desc": "Start date to search for. Format: YYYY-MM-DD"
+   },
+   {
+    "name": "end_date",
+    "required": false,
+    "desc": "End date to search for. Format: YYYY-MM-DD"
+   },
+   {
+    "name": "platform",
+    "required": false,
+    "desc": "Platform to search for.",
+    "enum": [
+     "google_maps",
+     "google_play",
+     "google_search",
+     "google_shopping",
+     "youtube"
+    ]
+   },
+   {
+    "name": "format",
+    "required": false,
+    "desc": "Ad format to search for.",
+    "enum": [
+     "text",
+     "image",
+     "video"
+    ]
+   },
+   {
+    "name": "get_ad_details",
+    "required": false,
+    "desc": "Set to true to get the ad details. Will cost 25 credits."
+   },
+   {
+    "name": "cursor",
+    "required": false,
+    "desc": "Leave empty for the first request. For the next page, use the cursor from your previous response and keep the same filters."
+   }
+  ]
+ },
+ {
+  "path": "/v1/google/ad",
+  "platform": "google",
+  "summary": "Ad Details",
+  "desc": "Retrieves detailed information about a specific Google ad including advertiserId, creativeId, format, firstShown, lastShown, and overallImpressions. firstShown can be null even when /v1/google/company",
+  "params": [
+   {
+    "name": "url",
+    "required": true,
+    "desc": "The url of the ad"
+   }
+  ]
+ },
+ {
+  "path": "/v1/google/adLibrary/advertisers/search",
+  "platform": "google",
+  "summary": "Advertiser Search",
+  "desc": "Searches the Google Ad Transparency Library for advertisers by name. Returns a list of matching advertisers with their name, advertiser_id, and region, plus a list of associated website domains. Use t",
+  "params": [
+   {
+    "name": "query",
+    "required": true,
+    "desc": "The query to search for"
+   },
+   {
+    "name": "region",
+    "required": false,
+    "desc": "2-letter country code to search in. Defaults to US when omitted."
+   }
+  ]
+ },
+ {
+  "path": "/v1/linkedin/ads/search",
+  "platform": "linkedin",
+  "summary": "Search Ads",
+  "desc": "Searches the LinkedIn Ad Library by company name, keyword, or companyId with optional country and date filters. Custom date filtering requires both startDate and endDate. LinkedIn accepts dates from t",
+  "params": [
+   {
+    "name": "company",
+    "required": false,
+    "desc": "The company name to search for. 'Microsoft' for example"
+   },
+   {
+    "name": "keyword",
+    "required": false,
+    "desc": "The keyword to search for"
+   },
+   {
+    "name": "companyId",
+    "required": false,
+    "desc": "The company id to search for"
+   },
+   {
+    "name": "countries",
+    "required": false,
+    "desc": "Comma separated list of countries. Example: US,CA,MX"
+   },
+   {
+    "name": "startDate",
+    "required": false,
+    "desc": "Start date in YYYY-MM-DD format. Must be used with endDate and cannot be earlier than the date one year ago."
+   },
+   {
+    "name": "endDate",
+    "required": false,
+    "desc": "End date in YYYY-MM-DD format. Must be used with startDate and cannot be today or a future date."
+   },
+   {
+    "name": "paginationToken",
+    "required": false,
+    "desc": "Pagination token to paginate through results"
+   }
+  ]
+ },
+ {
+  "path": "/v1/linkedin/ad",
+  "platform": "linkedin",
+  "summary": "Ad Details",
+  "desc": "Retrieves detailed information about a specific LinkedIn ad by URL. Returns id, description, headline, adType, advertiser, and targeting with language, location, and audience criteria. Also includes t",
+  "params": [
+   {
+    "name": "url",
+    "required": true,
+    "desc": "The url of the ad"
+   }
+  ]
+ },
+ {
+  "path": "/v1/twitter/search/posts",
+  "platform": "twitter",
+  "summary": "Search Posts",
+  "desc": "Finds public X/Twitter post URLs through Google Search, then returns their details using the same public post scraper as /v1/twitter/tweet. This is Google-indexed discovery, not native X search: cover",
+  "params": [
+   {
+    "name": "query",
+    "required": true,
+    "desc": "Keyword or phrase to search for in Google-indexed public X/Twitter posts"
+   },
+   {
+    "name": "cursor",
+    "required": false,
+    "desc": "Pass the cursor returned by the previous response. Supported page cursors are 1 through 11. A null response cursor means there are no more p"
+   }
+  ]
+ },
+ {
+  "path": "/v1/twitter/profile",
+  "platform": "twitter",
+  "summary": "Profile",
+  "desc": "Retrieves a Twitter user's profile by handle, including account metadata and statistics. Returns name, screen_name, description, followers_count, friends_count, statuses_count, favourites_count, locat",
+  "params": [
+   {
+    "name": "handle",
+    "required": true,
+    "desc": "Twitter handle"
+   }
+  ]
+ },
+ {
+  "path": "/v1/twitter/user-tweets",
+  "platform": "twitter",
+  "summary": "User Tweets",
+  "desc": "Fetches tweets from a Twitter user's profile by handle. Note: Twitter publicly returns only ~100 of the user's most popular tweets, not chronological or latest. Each tweet includes rest_id, full_text,",
+  "params": [
+   {
+    "name": "handle",
+    "required": true,
+    "desc": "Twitter handle"
+   },
+   {
+    "name": "trim",
+    "required": false,
+    "desc": "Set to true for a trimmed down version of the response"
+   }
+  ]
+ },
+ {
+  "path": "/v1/twitter/tweet",
+  "platform": "twitter",
+  "summary": "Tweet Details",
+  "desc": "Retrieves detailed information about a specific tweet by URL, including the author's profile and engagement metrics. Returns rest_id, full_text, views count, favorite_count, retweet_count, reply_count",
+  "params": [
+   {
+    "name": "url",
+    "required": true,
+    "desc": "Tweet URL"
+   },
+   {
+    "name": "trim",
+    "required": false,
+    "desc": "Set to true for a trimmed down version of the response"
+   }
+  ]
+ },
+ {
+  "path": "/v1/twitter/tweet/transcript",
+  "platform": "twitter",
+  "summary": "Transcript",
+  "desc": "Extracts an AI transcript from a Twitter video tweet. This route uses AI transcription, not native captions. Returns a success flag and transcript text. No transcript costs 0 credits. By default, succ",
+  "params": [
+   {
+    "name": "url",
+    "required": true,
+    "desc": "Tweet URL"
+   },
+   {
+    "name": "allow_long_transcription",
+    "required": false,
+    "desc": "Paid opt-in, enabled only by the literal query value 'true' (allow_long_transcription=true). Defaults to false when omitted; other values do"
+   }
+  ]
+ },
+ {
+  "path": "/v1/twitter/community",
+  "platform": "twitter",
+  "summary": "Community",
+  "desc": "Retrieves details about a Twitter/X Community by URL. Returns the community name, description, rest_id, join_policy, created_at, member_count, rules, and creator_results with the creator's profile. Al",
+  "params": [
+   {
+    "name": "url",
+    "required": true,
+    "desc": "Community URL"
+   }
+  ]
+ },
+ {
+  "path": "/v1/twitter/community/tweets",
+  "platform": "twitter",
+  "summary": "Community Tweets",
+  "desc": "Fetches tweets posted within a Twitter/X Community by URL. Returns an array of tweets, each with id, full_text, view_count, favorite_count, retweet_count, reply_count, bookmark_count, quote_count, cre",
+  "params": [
+   {
+    "name": "url",
+    "required": true,
+    "desc": "Community URL"
+   }
+  ]
+ },
+ {
+  "path": "/v1/reddit/subreddit/details",
+  "platform": "reddit",
+  "summary": "Subreddit Details",
+  "desc": "Retrieves metadata about a subreddit by name or URL. The subreddit name must be case-sensitive. Returns display_name, description, weekly_active_users, weekly_contributions, rules, icon_img, header_im",
+  "params": [
+   {
+    "name": "subreddit",
+    "required": false,
+    "desc": "Subreddit name. MUST be case sensitive. So 'AskReddit' not 'askreddit'."
+   },
+   {
+    "name": "url",
+    "required": false,
+    "desc": "Subreddit URL"
+   }
+  ]
+ },
+ {
+  "path": "/v1/reddit/subreddit",
+  "platform": "reddit",
+  "summary": "Subreddit Posts",
+  "desc": "Fetches posts from a subreddit with sorting and filtering options. Each post includes title, author, link_flair_text when Reddit exposes it, selftext, score, ups, upvote_ratio, num_comments, created_u",
+  "params": [
+   {
+    "name": "subreddit",
+    "required": true,
+    "desc": "Subreddit name"
+   },
+   {
+    "name": "timeframe",
+    "required": false,
+    "desc": "Timeframe to get posts from",
+    "enum": [
+     "all",
+     "day",
+     "week",
+     "month",
+     "year"
+    ]
+   },
+   {
+    "name": "sort",
+    "required": false,
+    "desc": "Sort order",
+    "enum": [
+     "best",
+     "hot",
+     "new",
+     "top",
+     "rising"
+    ]
+   },
+   {
+    "name": "trim",
+    "required": false,
+    "desc": "Set to true for a trimmed down version of the response"
+   },
+   {
+    "name": "after",
+    "required": false,
+    "desc": "After to get more posts. Get 'after' from previous response."
+   }
+  ]
+ },
+ {
+  "path": "/v1/reddit/subreddit/search",
+  "platform": "reddit",
+  "summary": "Subreddit Search",
+  "desc": "Searches within a specific subreddit for posts, comments, and media matching a query. Returns posts with title, votes, num_comments, url, and created_at; comments with author, body, votes, and parent ",
+  "params": [
+   {
+    "name": "subreddit",
+    "required": true,
+    "desc": "Subreddit name (e.g. 'Fitness', not 'r/Fitness' or a full URL)"
+   },
+   {
+    "name": "query",
+    "required": false,
+    "desc": "Search query to find matching content"
+   },
+   {
+    "name": "sort",
+    "required": false,
+    "desc": "Sort order. For posts/media: relevance, hot, top, new, comments. For comments: relevance, top, new",
+    "enum": [
+     "relevance",
+     "hot",
+     "top",
+     "new",
+     "comments"
+    ]
+   },
+   {
+    "name": "timeframe",
+    "required": false,
+    "desc": "Timeframe to filter results",
+    "enum": [
+     "all",
+     "year",
+     "month",
+     "week",
+     "day",
+     "hour"
+    ]
+   },
+   {
+    "name": "cursor",
+    "required": false,
+    "desc": "Cursor to get more results. Get 'cursor' from previous response."
+   }
+  ]
+ },
+ {
+  "path": "/v1/reddit/post",
+  "platform": "reddit",
+  "summary": "Post",
+  "desc": "Retrieves public Reddit post details by URL without fetching or returning comments. Returns the text post body in selftext when present, plus the title, author, subreddit, score, upvote ratio, comment",
+  "params": [
+   {
+    "name": "url",
+    "required": true,
+    "desc": "Reddit post URL"
+   }
+  ]
+ },
+ {
+  "path": "/v1/reddit/post/comments",
+  "platform": "reddit",
+  "summary": "Post Comments",
+  "desc": "Retrieves comments and post details from a Reddit post by URL. Returns the post with title, author, score, ups, upvote_ratio, num_comments, and created_utc, plus a comments array where each comment in",
+  "params": [
+   {
+    "name": "url",
+    "required": true,
+    "desc": "Reddit post URL"
+   },
+   {
+    "name": "sort",
+    "required": false,
+    "desc": "Comment sort for the first page: confidence (Best), top, new, old, controversial, or qa (Q&A). Use confidence, not best, for Best. Best is t",
+    "enum": [
+     "confidence",
+     "top",
+     "new",
+     "old",
+     "controversial",
+     "qa"
+    ]
+   },
+   {
+    "name": "trim",
+    "required": false,
+    "desc": "Set to true for a trimmed down version of the response"
+   },
+   {
+    "name": "cursor",
+    "required": false,
+    "desc": "One opaque cursor returned by the previous response to get more comments or replies. Do not combine multiple cursors."
+   }
+  ]
+ },
+ {
+  "path": "/v1/reddit/post/transcript",
+  "platform": "reddit",
+  "summary": "Post Transcript",
+  "desc": "Gets the transcript from a Reddit video post or direct v.redd.it URL when Reddit exposes a VTT caption file. Returns the raw WebVTT in raw_vtt plus a parsed plain-text transcript. If Reddit does not e",
+  "params": [
+   {
+    "name": "url",
+    "required": true,
+    "desc": "Reddit post URL or direct v.redd.it video URL"
+   },
+   {
+    "name": "language",
+    "required": false,
+    "desc": "2 letter language code. Defaults to en."
+   }
+  ]
+ },
+ {
+  "path": "/v1/reddit/search",
+  "platform": "reddit",
+  "summary": "Search",
+  "desc": "Searches across all of Reddit for posts or comments matching a query. Set filter to posts (the default) or comments. Post results include title, author, selftext, subreddit, score, ups, num_comments, ",
+  "params": [
+   {
+    "name": "query",
+    "required": true,
+    "desc": "Search query"
+   },
+   {
+    "name": "filter",
+    "required": false,
+    "desc": "Search posts or comments",
+    "enum": [
+     "posts",
+     "comments"
+    ]
+   },
+   {
+    "name": "sort",
+    "required": false,
+    "desc": "Sort by. Comment search supports relevance, new, and top; comment_count is for post search only.",
+    "enum": [
+     "relevance",
+     "new",
+     "top",
+     "comment_count"
+    ]
+   },
+   {
+    "name": "timeframe",
+    "required": false,
+    "desc": "Post search timeframe",
+    "enum": [
+     "all",
+     "day",
+     "week",
+     "month",
+     "year"
+    ]
+   },
+   {
+    "name": "trim",
+    "required": false,
+    "desc": "Set to true for a trimmed down version of the response"
+   },
+   {
+    "name": "after",
+    "required": false,
+    "desc": "Used to paginate to next page"
+   }
+  ]
+ },
+ {
+  "path": "/v1/truthsocial/profile",
+  "platform": "truthsocial",
+  "summary": "Profile",
+  "desc": "Retrieves a Truth Social user's public profile including display_name, username, avatar, header, followers_count, following_count, statuses_count, verified status, website, and created_at. Only promin",
+  "params": [
+   {
+    "name": "handle",
+    "required": true,
+    "desc": "Truth Social username"
+   }
+  ]
+ },
+ {
+  "path": "/v1/truthsocial/user/posts",
+  "platform": "truthsocial",
+  "summary": "User Posts",
+  "desc": "Fetches a paginated list of posts from a Truth Social user, returning text, id, created_at, url, content, account info, media_attachments, card link previews, replies_count, reblogs_count, and favouri",
+  "params": [
+   {
+    "name": "handle",
+    "required": false,
+    "desc": "Truth Social username"
+   },
+   {
+    "name": "user_id",
+    "required": false,
+    "desc": "Truth Social user id. Use this for faster response times. Trumps is 107780257626128497. It is the 'id' field in the profile endpoint."
+   },
+   {
+    "name": "trim",
+    "required": false,
+    "desc": "Set to true for a trimmed down version of the response"
+   },
+   {
+    "name": "next_max_id",
+    "required": false,
+    "desc": "Used to paginate to next page"
+   }
+  ]
+ },
+ {
+  "path": "/v1/truthsocial/post",
+  "platform": "truthsocial",
+  "summary": "Post",
+  "desc": "Fetches a single Truth Social post by URL, returning text, id, created_at, url, content, account details, media_attachments, card link previews, replies_count, reblogs_count, and favourites_count. Set",
+  "params": [
+   {
+    "name": "url",
+    "required": true,
+    "desc": "Truth Social post URL"
+   }
+  ]
+ },
+ {
+  "path": "/v1/threads/profile",
+  "platform": "threads",
+  "summary": "Profile",
+  "desc": "Retrieves a Threads user's public profile including username, full_name, biography, profile_pic_url, follower_count, is_verified, bio_links, and hd_profile_pic_versions. Also indicates whether the acc",
+  "params": [
+   {
+    "name": "handle",
+    "required": true,
+    "desc": "Threads username"
+   }
+  ]
+ },
+ {
+  "path": "/v1/threads/user/posts",
+  "platform": "threads",
+  "summary": "Posts",
+  "desc": "Fetches the most recent posts from a Threads user, returning id, caption text, code, like_count, reshare_count, direct_reply_count, repost_count, image_versions2, video_versions, and taken_at. Only th",
+  "params": [
+   {
+    "name": "handle",
+    "required": true,
+    "desc": "Threads username"
+   },
+   {
+    "name": "trim",
+    "required": false,
+    "desc": "Set to true for a trimmed down version of the response"
+   }
+  ]
+ },
+ {
+  "path": "/v1/threads/post",
+  "platform": "threads",
+  "summary": "Post",
+  "desc": "Fetches a single Threads post by URL, returning the post's caption, like_count, view_counts, reshare_count, direct_reply_count, image_versions2, text_post_app_info, and taken_at. Also includes comment",
+  "params": [
+   {
+    "name": "url",
+    "required": true,
+    "desc": "The URL of the post to get"
+   },
+   {
+    "name": "trim",
+    "required": false,
+    "desc": "Set to true for a trimmed down version of the response"
+   }
+  ]
+ },
+ {
+  "path": "/v1/threads/search",
+  "platform": "threads",
+  "summary": "Search by Keyword",
+  "desc": "Searches Threads for posts matching a keyword, returning up to 10 results with caption text, like_count, reshare_count, direct_reply_count, user info, and image_versions2. Supports a trim option. Thre",
+  "params": [
+   {
+    "name": "query",
+    "required": true,
+    "desc": "Keyword to search for"
+   },
+   {
+    "name": "trim",
+    "required": false,
+    "desc": "Set to true for a trimmed down version of the response"
+   }
+  ]
+ },
+ {
+  "path": "/v1/threads/search/users",
+  "platform": "threads",
+  "summary": "Search Users",
+  "desc": "Searches for Threads users by username, returning matching profiles with username, full_name, profile_pic_url, is_verified, and pk. Useful for finding user accounts before fetching their profile or po",
+  "params": [
+   {
+    "name": "query",
+    "required": true,
+    "desc": "Username to search for"
+   }
+  ]
+ },
+ {
+  "path": "/v1/bluesky/profile",
+  "platform": "bluesky",
+  "summary": "Profile",
+  "desc": "Retrieves a Bluesky user's public profile including handle, displayName, avatar, description, followersCount, followsCount, postsCount, createdAt, and verification status. The associated field shows c",
+  "params": [
+   {
+    "name": "handle",
+    "required": true,
+    "desc": "Bluesky handle"
+   }
+  ]
+ },
+ {
+  "path": "/v1/bluesky/user/posts",
+  "platform": "bluesky",
+  "summary": "Posts",
+  "desc": "Fetches a paginated feed of posts from a Bluesky user, returning each post's uri, record text, author info, embed content, replyCount, repostCount, likeCount, quoteCount, and indexedAt. Supports pagin",
+  "params": [
+   {
+    "name": "handle",
+    "required": false,
+    "desc": "Bluesky handle"
+   },
+   {
+    "name": "user_id",
+    "required": false,
+    "desc": "Bluesky 'did'. (For some reason Bluesky calls their user ids, 'did' for whatever reason)"
+   }
+  ]
+ },
+ {
+  "path": "/v1/bluesky/post",
+  "platform": "bluesky",
+  "summary": "Post",
+  "desc": "Fetches a single Bluesky post by URL, returning the post's record text, author info, embed content, replyCount, repostCount, likeCount, and quoteCount. Also includes a replies array with threaded repl",
+  "params": [
+   {
+    "name": "url",
+    "required": true,
+    "desc": "Bluesky post URL"
+   }
+  ]
+ },
+ {
+  "path": "/v1/google/search",
+  "platform": "google",
+  "summary": "Search",
+  "desc": "Performs a Google search and returns organic results with url, title, and description for each result. Supports an optional region parameter (2-letter country code) to get localized results from a spe",
+  "params": [
+   {
+    "name": "query",
+    "required": true,
+    "desc": "Search query"
+   },
+   {
+    "name": "region",
+    "required": false,
+    "desc": "2 letter country code, ie US, UK, CA, etc This will show results from that country"
+   },
+   {
+    "name": "date_posted",
+    "required": false,
+    "desc": "Date posted",
+    "enum": [
+     "last-hour",
+     "last-day",
+     "last-week",
+     "last-month",
+     "last-year"
+    ]
+   },
+   {
+    "name": "page",
+    "required": false,
+    "desc": "Page number to retrieve. Must be between 1 and 11; page 12 or greater returns a 400 response."
+   }
+  ]
+ },
+ {
+  "path": "/v1/spotify/podcast",
+  "platform": "spotify",
+  "summary": "Podcast",
+  "desc": "Retrieves detailed information about a Spotify podcast by its id or URL. Spotify calls podcasts shows internally, so Spotify podcast URLs use /show/.",
+  "params": [
+   {
+    "name": "id",
+    "required": false,
+    "desc": "Spotify podcast id. If you'd prefer to use the URL instead, you can use the url parameter instead."
+   },
+   {
+    "name": "url",
+    "required": false,
+    "desc": "Spotify podcast URL. If you'd prefer to use the id instead, you can use the id parameter instead."
+   }
+  ]
+ },
+ {
+  "path": "/v1/spotify/podcast/episodes",
+  "platform": "spotify",
+  "summary": "Podcast Episodes",
+  "desc": "Returns episodes for a Spotify podcast. Pass the cursor returned by a response to get the next page.",
+  "params": [
+   {
+    "name": "id",
+    "required": false,
+    "desc": "Spotify podcast id. If you'd prefer to use the URL instead, you can use the url parameter instead."
+   },
+   {
+    "name": "url",
+    "required": false,
+    "desc": "Spotify podcast URL. If you'd prefer to use the id instead, you can use the id parameter instead."
+   },
+   {
+    "name": "cursor",
+    "required": false,
+    "desc": "Cursor returned by the previous response. Omit for the first page."
+   }
+  ]
+ },
+ {
+  "path": "/v1/snapchat/profile",
+  "platform": "snapchat",
+  "summary": "User Profile",
+  "desc": "Retrieves a Snapchat user's public profile, available story snaps, curated highlights, and Spotlight content by handle. Existing field names and types are retained where the public page supplies the d",
+  "params": [
+   {
+    "name": "handle",
+    "required": true,
+    "desc": "Snapchat username"
+   }
+  ]
+ },
+ {
+  "path": "/v1/snapchat/spotlight",
+  "platform": "snapchat",
+  "summary": "Spotlight by Link",
+  "desc": "Fetches public data for a Snapchat Spotlight video by URL. Returns the snap id, description, creator, engagement counts, thumbnail, and content URL when Snapchat exposes them publicly.",
+  "params": [
+   {
+    "name": "url",
+    "required": true,
+    "desc": "Snapchat Spotlight URL."
+   }
+  ]
+ },
+ {
+  "path": "/v1/snapchat/spotlight/comments",
+  "platform": "snapchat",
+  "summary": "Spotlight Comments by Link",
+  "desc": "Fetches public comments from Snapchat's Spotlight comments API by URL. Returns the snap id, comments, a cursor for the next page, and hasMore. Pass the returned cursor back as the cursor param to load",
+  "params": [
+   {
+    "name": "url",
+    "required": true,
+    "desc": "Snapchat Spotlight URL."
+   },
+   {
+    "name": "cursor",
+    "required": false,
+    "desc": "Pagination cursor from the previous response."
+   }
+  ]
+ },
+ {
+  "path": "/v1/telegram/channel",
+  "platform": "telegram",
+  "summary": "Channel Details",
+  "desc": "Retrieves public Telegram channel or group metadata including its name, description, avatar, verification status, subscriber or member count, and public media counters. This endpoint uses Telegram's p",
+  "params": [
+   {
+    "name": "handle",
+    "required": true,
+    "desc": "Public Telegram handle, @handle, or t.me channel URL."
+   }
+  ]
+ },
+ {
+  "path": "/v1/telegram/channel/posts",
+  "platform": "telegram",
+  "summary": "Channel Posts",
+  "desc": "Retrieves one public web-preview page of Telegram posts with text, publish date, views, reactions when exposed, forwards, media previews, and link previews. Pass the returned cursor to fetch the previ",
+  "params": [
+   {
+    "name": "handle",
+    "required": true,
+    "desc": "Public Telegram handle, @handle, or t.me channel URL."
+   },
+   {
+    "name": "cursor",
+    "required": false,
+    "desc": "Numeric cursor returned by the previous page. Omit it for the latest posts."
+   }
+  ]
+ },
+ {
+  "path": "/v1/telegram/post",
+  "platform": "telegram",
+  "summary": "Post Details",
+  "desc": "Retrieves one public Telegram post with its text, publish date, views, reactions when exposed, forward source, media previews, and link preview. This endpoint uses Telegram's public post widget withou",
+  "params": [
+   {
+    "name": "url",
+    "required": true,
+    "desc": "Public Telegram post URL."
+   }
+  ]
+ },
+ {
+  "path": "/v1/find-social-profiles",
+  "platform": "find-social-profiles",
+  "summary": "Find Social Profiles",
+  "desc": "Accepts a supported platform and creator handle, validates both using platform-specific rules, and constructs the canonical source profile URL internally. URLs are not accepted as handles. Supported p",
+  "params": [
+   {
+    "name": "platform",
+    "required": true,
+    "desc": "Source social platform",
+    "enum": [
+     "instagram",
+     "tiktok",
+     "youtube",
+     "x",
+     "twitter",
+     "facebook"
+    ]
+   },
+   {
+    "name": "handle",
+    "required": true,
+    "desc": "Creator handle without a profile URL. A leading @ is optional."
+   }
+  ]
+ },
+ {
+  "path": "/v1/find-creator-emails",
+  "platform": "find-creator-emails",
+  "summary": "Find Creator Emails",
+  "desc": "Accepts a supported platform and creator handle, using the same verified social-profile discovery flow as Find Social Profiles. Supported starting platforms are Instagram, TikTok, YouTube, X/Twitter, ",
+  "params": [
+   {
+    "name": "platform",
+    "required": true,
+    "desc": "Source social platform",
+    "enum": [
+     "instagram",
+     "tiktok",
+     "youtube",
+     "x",
+     "twitter",
+     "facebook"
+    ]
+   },
+   {
+    "name": "handle",
+    "required": true,
+    "desc": "Creator handle without a profile URL. A leading @ is optional."
+   }
+  ]
+ },
+ {
+  "path": "/v1/detect-age-gender",
+  "platform": "detect-age-gender",
+  "summary": "Get Age and Gender",
+  "desc": "Uses AI to analyze a creator's profile photo and estimate their age and gender. Returns ageRange with low and high bounds, gender, and a confidence score for the gender prediction. The profile photo m",
+  "params": [
+   {
+    "name": "url",
+    "required": true,
+    "desc": "URL to users social profile"
+   }
+  ]
+ },
+ {
+  "path": "/v1/linktree",
+  "platform": "linktree",
+  "summary": "Linktree page",
+  "desc": "Scrapes a Linktree page by URL, extracting the creator's profile and all their links. Returns id, username, profilePictureUrl, description, verticals, timezone, and links \u2014 an array of link objects ea",
+  "params": [
+   {
+    "name": "url",
+    "required": true,
+    "desc": "URL to Linktree page"
+   }
+  ]
+ },
+ {
+  "path": "/v1/account/credit-balance",
+  "platform": "account",
+  "summary": "Get credit balance",
+  "desc": "Returns your remaining credits in creditCount. Checking your balance is free and does not deduct any credits.",
+  "params": []
+ }
+]
