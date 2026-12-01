@@ -1,0 +1,216 @@
+"""Pure-function tests (no network)."""
+
+from dracones_mcp.config import get_settings
+from dracones_mcp.core.output import clip, html_to_markdown, prune
+from dracones_mcp.core.provenance import extract_urls
+from dracones_mcp.tools.core_tools import (
+    find_in_text,
+    list_guides,
+    load_sources,
+    match_quote,
+    search_sources,
+)
+from dracones_mcp.tools.forums import _absolutize, _post_ref
+from dracones_mcp.tools.media import (
+    _search_windows,
+    _strip_vtt,
+    detect_platform,
+    youtube_id,
+)
+from dracones_mcp.tools.papers import _abstract, _openalex_ref
+from dracones_mcp.tools.social import endpoint_catalog, normalize_comment, slim
+from dracones_mcp.tools.surveys import SurveyQuestion, _aggregate
+
+
+def test_match_quote_exact_and_fuzzy():
+    src = "He said: “For too long, the industry lied to people about the risks.” Then he left."
+    assert match_quote("for too long the industry lied to people", src)["verdict"] == "exact"
+    fuzzy = match_quote("for too long the industry lied to the people", src)
+    assert fuzzy["verdict"] in ("near_verbatim", "exact")
+    assert match_quote("we must stop all AI research immediately", src)["verdict"] in ("not_found", "paraphrase_or_partial")
+
+
+def test_clip_and_prune():
+    assert "truncated" in clip("x" * 100, 10)
+    assert prune({"a": None, "b": [], "c": {"d": ""}, "e": 1}) == {"e": 1}
+
+
+def test_html_to_markdown_strips_chrome():
+    title, md = html_to_markdown("<html><head><title>T</title></head><body><nav>menu</nav>"
+                                 "<article><h1>Hi</h1><p>Body text</p></article><script>x()</script></body></html>")
+    assert title == "T" and "Body text" in md and "menu" not in md and "x()" not in md
+
+
+def test_extract_urls_dedup():
+    assert extract_urls("see https://a.com/x, and https://a.com/x. also (https://b.org/y)") == [
+        "https://a.com/x", "https://b.org/y"]
+
+
+def test_sources_registry_and_guides():
+    srcs = load_sources()
+    assert len(srcs) > 50 and len({s["id"] for s in srcs}) == len(srcs)
+    assert all({"id", "name", "url", "kind", "topics", "access"} <= set(s) for s in srcs)
+    hits = search_sources("public opinion polling")
+    assert any(h["kind"] == "polling" for h in hits[:5])
+    guides = list_guides()
+    for g in ("overview", "finding-studies", "finding-quotes", "public-opinion", "media-coverage", "influencers",
+              "ideation", "predicting-reactions", "sentiment", "survey-writing", "human-handoff"):
+        assert g in guides
+
+
+def test_forum_helpers():
+    assert _post_ref("https://www.lesswrong.com/posts/5cWtwATHL6KyzChck/risks-from-ai-persuasion") == "5cWtwATHL6KyzChck"
+    md = _absolutize("[x](/api/post/5cWtwATHL6KyzChck) [u](/users/bob)", "https://www.lesswrong.com")
+    assert "https://www.lesswrong.com/posts/5cWtwATHL6KyzChck" in md and "https://www.lesswrong.com/users/bob" in md
+
+
+def test_media_helpers():
+    assert youtube_id("https://www.youtube.com/watch?v=h0x7KpG4Lf0&t=3") == "h0x7KpG4Lf0"
+    assert youtube_id("https://youtu.be/h0x7KpG4Lf0") == "h0x7KpG4Lf0"
+    assert youtube_id("https://www.youtube.com/shorts/h0x7KpG4Lf0") == "h0x7KpG4Lf0"
+    assert detect_platform("https://www.tiktok.com/@a/video/1") == "tiktok"
+    assert detect_platform("https://x.com/a/status/1") == "twitter"
+    assert _strip_vtt("WEBVTT\n\n00:00.000 --> 00:01.000\nhello\n\n00:01.000 --> 00:02.000\nworld") == "hello world"
+    segs = [{"start": 0, "text": "nobody"}, {"start": 2, "text": "elected us to do this"}, {"start": 90, "text": "other"}]
+    hits = _search_windows(segs, '"nobody elected"', "abcdefghijk", 20)
+    assert len(hits) == 1 and hits[0]["link"].endswith("t=0s")
+
+
+def test_papers_helpers():
+    assert _abstract({"world": [1], "hello": [0]}) == "hello world"
+    assert _openalex_ref("https://doi.org/10.1126/science.aad9713") == "doi:10.1126/science.aad9713"
+    assert _openalex_ref("W123") == "W123"
+    assert _openalex_ref("2401.01234") == "doi:10.48550/arXiv.2401.01234"
+
+
+def test_social_helpers():
+    cat = endpoint_catalog()
+    assert any(e["path"] == "/v1/tiktok/search/keyword" for e in cat)
+    assert not any("github" in e["path"] for e in cat)
+    c = normalize_comment({"text": "hi", "user": {"unique_id": "bob"}, "digg_count": 5, "create_time": 1750216932})
+    assert c["author"] == "bob" and c["likes"] == 5 and c["date"].startswith("2025-06-18")
+    assert normalize_comment({"body": "x", "author": "a", "score": 3})["likes"] == 3
+    s = slim({"text": "ok", "avatar_thumb": {"url_list": ["x"]}, "statistics": {"digg_count": 1}, "cursor": 20})
+    assert s == {"text": "ok", "statistics": {"digg_count": 1}, "cursor": 20}
+
+
+def test_toolset_parsing(monkeypatch):
+    monkeypatch.setenv("DRACONES_TOOLSETS", "research,social")
+    from dracones_mcp.config import reset_settings
+
+    reset_settings()
+    assert get_settings().enabled_toolsets == {"core", "research", "social"}
+
+
+def test_survey_aggregate():
+    qs = [SurveyQuestion(name="concern", text="?", type="multiple_choice", options=["low", "high"]),
+          SurveyQuestion(name="share", text="?", type="linear_scale")]
+    personas = [{"name": "teacher"}]
+    variants = [{"label": "A", "message": "m1"}, {"label": "B", "message": "m2"}]
+    rows = []
+    for model in ("m1", "m2"):
+        for v, share in (("A", 4), ("B", 2)):
+            rows.append({"model": model, "name": "teacher", "label": v, "message": "x",
+                         "concern": "high" if model == "m1" else "low", "share": share})
+    out = _aggregate(rows, qs, personas, variants)
+    assert out["share"]["variant_ranking"][0]["variant"] == "A"
+    assert any(c["models_agree"] is False for c in out["concern"]["cross_model"])
+
+
+async def test_http_keeps_url_query_string():
+    import httpx
+    import respx
+
+    from dracones_mcp.core import http
+
+    with respx.mock(assert_all_called=True) as mock:
+        route = mock.get("https://example.org/rss", params={"q": "a b"}).mock(
+            return_value=httpx.Response(200, text="ok"))
+        assert await http.get_text("https://example.org/rss?q=a+b") == "ok"
+        assert route.called
+
+
+# ---------------------------------------------------------------- org_search helpers
+def test_org_registry_search_blocks_are_valid():
+    from dracones_mcp.tools.orgs import METHODS, search_specs, searchable_sources
+
+    srcs = searchable_sources()
+    ids = {s["id"] for s in srcs}
+    for must in ("fli", "aipi", "pew-ai", "gallup-ai", "yougov-ai", "controlai", "pauseai", "cais",
+                 "rethink-priorities", "ai-impacts", "govai", "epoch-polling", "stanford-ai-index", "ipsos-ai"):
+        assert must in ids, must
+    for s in srcs:
+        for spec in search_specs(s):
+            assert spec["method"] in METHODS, (s["id"], spec)
+            if spec["method"] in ("wordpress", "substack"):
+                assert spec["base"].startswith("https://"), s["id"]
+            if spec["method"] in ("sitemap", "listing", "rss"):
+                assert spec["url"].startswith("https://"), s["id"]
+
+
+def test_tokens_and_slugs():
+    from dracones_mcp.tools.orgs import date_from_url, slug_text, tokens
+
+    assert tokens("Polls on Artificial Intelligence") == ["poll", "ai"]
+    assert "superintelligence" in tokens("the White House Accord on Super Intelligence")
+    assert slug_text("https://news.gallup.com/poll/648953/americans-express-real-concerns-artificial-intelligence.aspx") \
+        == "americans express real concerns artificial intelligence"
+    assert slug_text("https://yougov.com/en-us/articles/56084-folding-phones") == "folding phones"
+    assert slug_text("https://epoch.ai/data/polling/2026-10") == "polling 2026 10"
+    assert slug_text("https://hai.stanford.edu/ai-index/2026-ai-index-report/science").startswith("2026 ai index")
+    assert date_from_url("https://www.pewresearch.org/short-reads/2026/10/16/the-gender-gap-in-ai/") == "2026-10-16"
+
+
+def test_parse_sitemap_index_urlset_and_rewrite():
+    from dracones_mcp.tools.orgs import parse_sitemap, rewrite_host
+
+    index = ('<?xml version="1.0"?><sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+             "<sitemap><loc>https://news.gallup.com/sitemap-content.xml?space=POLL</loc></sitemap>"
+             "<sitemap><loc>https://news.gallup.com/sitemap-content.xml?space=OTHER</loc></sitemap></sitemapindex>")
+    pages, children = parse_sitemap(index)
+    assert pages == [] and len(children) == 2
+    urlset = ('<urlset xmlns="https://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://127.0.0.1/ai-index/x'
+              "</loc><lastmod>2026-10-02T10:00:00Z</lastmod></url><url><loc><![CDATA[https://a.org/b?x=1&amp;y=2]]>"
+              "</loc></url></urlset>")
+    pages, children = parse_sitemap(urlset)
+    assert children == [] and pages[0] == {"url": "https://127.0.0.1/ai-index/x", "lastmod": "2026-10-02"}
+    assert pages[1]["url"] == "https://a.org/b?x=1&y=2"
+    assert rewrite_host(pages[0]["url"], {"https://127.0.0.1": "https://hai.stanford.edu"}) == \
+        "https://hai.stanford.edu/ai-index/x"
+
+
+def test_rank_weights_rare_words():
+    from dracones_mcp.tools.orgs import MIN_SCORE, rank, tokens
+
+    items = [{"title": f"economist yougov poll week {i}", "url": f"https://y.com/articles/{i}-weekly-poll"}
+             for i in range(40)]
+    items.append({"title": "Americans fear superintelligence, poll finds", "url": "https://y.com/articles/9-super"})
+    items.append({"title": "superintelligence explainer", "url": "https://y.com/articles/8-explainer"})
+    out = rank(items, tokens("superintelligence poll"), keep_unmatched=False, min_score=MIN_SCORE)
+    titles = [o["title"] for o in out]
+    assert titles[0] == "Americans fear superintelligence, poll finds"
+    assert "superintelligence explainer" in titles  # the rare word alone is a real hit
+    assert not any(t.startswith("economist") for t in titles)  # the common word alone is not
+
+
+def test_extract_links_drops_nav_and_names_generic_anchors():
+    from dracones_mcp.tools.orgs import extract_links
+
+    page = ('<html><body><nav><a href="/about">About us</a></nav><main>'
+            '<a href="/research-paper/what-does-the-public-think"><span>Survey Research</span><span>What Does'
+            ' the Public Think About AI?</span></a>'
+            '<a href="https://x.org/reports/fli-ai-survey-2025.pdf">PDF</a><a href="#top">Back to top</a>'
+            "</main></body></html>")
+    links = extract_links(page, "https://www.governance.ai/research")
+    assert [l["url"] for l in links] == ["https://www.governance.ai/research-paper/what-does-the-public-think",
+                                         "https://x.org/reports/fli-ai-survey-2025.pdf"]
+    assert links[0]["text"] == "Survey Research What Does the Public Think About AI?"
+    assert links[1]["text"] == "fli ai survey 2025 (PDF)"
+
+
+def test_find_in_text_pages_and_linebreaks():
+    text = "[page 1]\nIntro text.\n\n[page 2]\nShould superhuman\nAI be built?\n\n[page 3]\nBenefits ..."
+    hits = find_in_text(text, "superhuman AI|benefits")
+    assert [h["page"] for h in hits] == [2, 3]
+    assert hits[0]["match"] == "superhuman\nAI" and text[hits[0]["char_offset"]:].startswith("superhuman")
+    assert find_in_text("plain html text without pages", "html")[0]["page"] is None

@@ -1,0 +1,30 @@
+Feel free to edit this file to keep track of what you're doing.
+
+Dracones is a communications lab that builds public support for US legislation reducing catastrophic risk from AI. It runs many small, cheap message tests aimed at specific target groups fo Americans, then scales the ones that measurably change minds into large-budget campaigns. We're currently testing and aiding LLMs to perform many of the tasks necessary to support this pipeline.
+
+Rough task goals for the benchmarks: https://app.notion.com/p/brko/Task-definitions-42321211c5f38038b336f2f1b65278aa
+
+## This repo: Dracones MCP (status as of 2026-12-01)
+
+A local (stdio) MCP server, Python 3.12 + FastMCP 4.2 + uv. The README has the full toolset docs. Keep its "Toolsets" section up to date whenever tools change: the team builds on it.
+
+- Run: `uv run dracones-mcp` · list tools: `uv run dracones-mcp list-tools` · tests: `uv run pytest` (offline), `uv run pytest -m live`.
+- Toolsets (tags): core, aisafety, research, media, social, surveys. There are 27 tools by default, and we want to keep it at 30 or fewer. Add new capability as endpoints or catalog entries, not new tools, where possible.
+- Vendor proxies (Scite, Consensus, Apify, Influencers.club, Playwright) are off by default (`DRACONES_PROXIES`). The server must keep working without them.
+- Knowledge lives in `src/dracones_mcp/data/` (`sources.yaml`, `guides/*.md`, ScrapeCreators endpoint catalog). Edit these to change agent behavior without code changes.
+
+Gotchas learned while building:
+- FastMCP 4 / MCP 2026-07-28 is stateless: `ctx.session_id` changes on every request. Per-session state is keyed per server process (`core/provenance.session_key`).
+- Elicitation has three paths (legacy `ctx.elicit`, modern `InputRequiredResult` + retry, chat fallback). Use `core.human.ask_human`, never `ctx.elicit` directly.
+- Middleware that short-circuits a tool must return an error result (`is_error=True`). Otherwise structured content fails the tool's output-schema validation on the client.
+- httpx: passing `params={}` wipes the URL's own query string. `core/http.request` passes `None` when empty.
+- stdout is the protocol channel. Wrap chatty libraries (EDSL, yt-dlp, PaperQA) in `stdout_to_stderr()`.
+- EDSL reserves the trait key `name` (we map it to `persona`). EDSL needs pandas for `to_pandas`, so use `to_dicts()`.
+- EA Forum serves a Vercel bot checkpoint to scripts. We report it (BlockedError → request_human). Never spoof headers to get past it.
+- GDELT allows about 1 request per 5 s per IP and penalizes bursts. `news_search` throttles and falls back to Google News RSS.
+- selectolax: use the `lexbor` backend (the `parser`/modest backend import now raises).
+- `org_search` (tools/orgs.py) is driven by `search:` blocks in `sources.yaml`. To add a site, probe which route works (WordPress `/wp-json/wp/v2/search`, Substack `/api/v1/archive?search=`, sitemap, index page) and add the block; `pytest -m live -k org_search` checks each source returns hits.
+- Proxying stdio MCP servers: pass `mode="auto"` to `create_proxy`. The default mirrors the front client's era, so 2026-protocol clients reach handshake-only servers without `initialize` and everything fails. `list-tools` hides this because it doesn't go through a client request, so test proxies over stdio.
+- paper-search-mcp: `download_with_fallback` uses Sci-Hub by default and `search_papers` defaults to Google Scholar scraping. Keep both out of the allowlist.
+
+Next up (see the README Roadmap): remote HTTP hosting + auth for ChatGPT web, Modash/HypeAuditor, official Meta Ad Library, Congress.gov/Open States, Podscan, benchmark harness over the provenance logs.

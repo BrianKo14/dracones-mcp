@@ -1,0 +1,317 @@
+"""In-memory MCP client tests: toolsets, human handoff (all 3 paths), spend guard,
+provenance. No network."""
+
+import json
+
+import pytest
+from fastmcp import Client, FastMCP
+
+from dracones_mcp.config import get_settings, reset_settings
+from dracones_mcp.core.cost import CostGuardMiddleware, register_cost
+from dracones_mcp.core.provenance import ProvenanceMiddleware
+from dracones_mcp.server import build_server
+from dracones_mcp.tools import core_tools
+
+
+def _payload(result):
+    if result.is_error:  # spend-guard / handoff messages come back as error results
+        return json.loads(result.content[0].text)
+    if result.structured_content is not None:
+        sc = result.structured_content
+        return sc.get("result", sc) if isinstance(sc, dict) else sc
+    return json.loads(result.content[0].text)
+
+
+async def test_all_toolsets_listed():
+    async with Client(build_server()) as c:
+        names = {t.name for t in await c.list_tools()}
+    for n in ("find_sources", "forum_search", "org_search", "papers_search", "video_transcript", "news_search",
+              "x_search", "social_fetch", "social_comments", "creator_snapshot", "survey_simulate",
+              "request_human", "spend_control", "verify_quote", "verify_citation"):
+        assert n in names, n
+    assert len(names) <= 30  # keep the default surface small for every LLM
+
+
+async def test_toolset_filter(monkeypatch):
+    monkeypatch.setenv("DRACONES_TOOLSETS", "aisafety")
+    reset_settings()
+    async with Client(build_server()) as c:
+        names = {t.name for t in await c.list_tools()}
+    assert "forum_search" in names and "find_sources" in names  # core always on
+    assert "papers_search" not in names and "x_search" not in names
+
+
+async def test_proxies_off_by_default_and_skip_unconfigured(monkeypatch):
+    monkeypatch.setenv("DRACONES_PROXIES", "scite,apify")  # neither is authorized/configured
+    reset_settings()
+    async with Client(build_server()) as c:
+        names = {t.name for t in await c.list_tools()}
+    assert not any(n.startswith(("scite_", "apify_")) for n in names)
+    assert "find_sources" in names
+
+
+async def test_research_proxies_config(monkeypatch):
+    from dracones_mcp.proxies import build_client
+
+    monkeypatch.setenv("SEMANTIC_SCHOLAR_API_KEY", "s2key")
+    reset_settings()
+    s = get_settings()
+    cfg, _ = build_client(s, "paper_search")
+    assert cfg["mcpServers"]["paper_search"]["command"] == "uvx"
+    allow = s.proxy_allowlist("paper_search")
+    assert "search_europepmc" in allow and not any("scihub" in t or "fallback" in t or "google" in t for t in allow)
+    assert "search_papers" not in allow  # its default sources="all" includes Google Scholar scraping
+    cfg, _ = build_client(s, "semantic_scholar")
+    assert cfg["mcpServers"]["semantic_scholar"]["env"] == {"SEMANTIC_SCHOLAR_API_KEY": "s2key"}
+    assert "semantic_scholar_snippet_search" in s.proxy_allowlist("semantic_scholar")
+
+
+def test_stdio_proxies_negotiate_their_own_protocol(monkeypatch):
+    """Regression: by default a proxy mirrors the front client's protocol era, so 2026-protocol
+    clients reached handshake-only stdio servers (Playwright, paper-search) without `initialize`
+    and every call failed. Local stdio backends must be created with mode='auto'."""
+    import fastmcp.server as fs
+
+    from dracones_mcp.proxies import mount_proxies
+
+    seen = {}
+
+    def fake_create_proxy(target, name, mode=None):
+        seen[name] = mode
+        return FastMCP(name)
+
+    monkeypatch.setattr(fs, "create_proxy", fake_create_proxy)
+    monkeypatch.setenv("DRACONES_PROXIES", "paper_search,playwright")
+    reset_settings()
+    mount_proxies(FastMCP("t"), get_settings())
+    assert seen == {"paper_search-proxy": "auto", "playwright-proxy": "auto"}
+
+
+async def test_org_search_mocked():
+    import httpx
+    import respx
+
+    from dracones_mcp.tools import orgs
+
+    registry = [
+        {"id": "wp", "name": "WP org", "url": "https://wp.example.org", "kind": "org",
+         "search": [{"method": "wordpress"}]},
+        {"id": "ss", "name": "Substack org", "url": "https://ss.example.org", "kind": "org",
+         "search": [{"method": "substack", "base": "https://news.example.org"}]},
+        {"id": "broken", "name": "Broken", "url": "https://broken.example.org", "kind": "polling",
+         "search": [{"method": "sitemap"}]},
+    ]
+    orig = orgs.searchable_sources
+    orgs.searchable_sources = lambda: registry
+    try:
+        with respx.mock(assert_all_called=False) as m:
+            m.get("https://wp.example.org/wp-json/wp/v2/search").mock(return_value=httpx.Response(200, json=[
+                {"title": "Poll: voters back a superintelligence ban", "url": "https://wp.example.org/poll-ban/",
+                 "subtype": "post"},
+                {"title": "Open letter", "url": "https://wp.example.org/open-letter/x/", "subtype": "open-letter"}]))
+            m.get("https://news.example.org/api/v1/archive").mock(return_value=httpx.Response(200, json={
+                "posts": [{"title": "New Poll: People Don't Want Superintelligence", "post_date": "2026-03-12T10:00:00Z",
+                           "canonical_url": "https://news.example.org/p/new-poll", "subtitle": "results"}],
+                "nextCursor": None}))
+            m.get("https://broken.example.org/robots.txt").mock(return_value=httpx.Response(404))
+            m.get("https://broken.example.org/sitemap.xml").mock(return_value=httpx.Response(500))
+            async with Client(build_server()) as c:
+                r = await c.call_tool("org_search", {"query": "superintelligence poll"}, raise_on_error=False)
+                bad = await c.call_tool("org_search", {"query": "poll", "sources": ["nope"]}, raise_on_error=False)
+    finally:
+        orgs.searchable_sources = orig
+    assert not r.is_error, r.content[0].text
+    p = _payload(r)
+    urls = [i["url"] for i in p["results"]]
+    assert urls[:2] == ["https://wp.example.org/poll-ban/", "https://news.example.org/p/new-poll"] or \
+        set(urls[:2]) == {"https://wp.example.org/poll-ban/", "https://news.example.org/p/new-poll"}
+    assert "https://wp.example.org/open-letter/x/" in urls  # WordPress matched it in the body: kept, lower score
+    assert p["per_source"]["broken"]["errors"] and p["per_source"]["wp"]["count"] == 2
+    assert p["search_elsewhere"]["web_search"][0].startswith("site:wp.example.org")
+    assert bad.is_error and "Searchable ids" in bad.content[0].text
+
+
+async def test_prompts_and_resources():
+    async with Client(build_server()) as c:
+        prompts = {p.name for p in await c.list_prompts()}
+        assert "playbook_finding_quotes" in prompts
+        r = await c.read_resource("dracones://guides/overview")
+        assert "which tool" in r[0].text.lower()
+
+
+async def test_missing_key_message():
+    async with Client(build_server()) as c:
+        r = await c.call_tool("social_fetch", {"endpoint": "/v1/tiktok/search/keyword",
+                                               "params": {"query": "AI"}}, raise_on_error=False)
+    assert r.is_error and "SCRAPECREATORS_API_KEY" in r.content[0].text
+
+
+async def test_social_fetch_validates_params(monkeypatch):
+    monkeypatch.setenv("SCRAPECREATORS_API_KEY", "dummy")
+    reset_settings()
+    async with Client(build_server()) as c:
+        r = await c.call_tool("social_fetch", {"endpoint": "/v1/tiktok/search/keyword",
+                                               "params": {"q": "AI"}}, raise_on_error=False)
+        assert r.is_error and "Missing required" in r.content[0].text
+        r = await c.call_tool("social_fetch", {"endpoint": "/v9/nope", "params": {}}, raise_on_error=False)
+        assert r.is_error and "Unknown endpoint" in r.content[0].text
+
+
+# ---------------------------------------------------------------- human handoff
+async def test_request_human_fallback_without_elicitation():
+    async with Client(build_server()) as c:
+        r = await c.call_tool("request_human", {"kind": "login_needed", "instructions": "Log into TikTok"})
+        p = _payload(r)
+        assert p["status"] == "HUMAN_ACTION_REQUIRED" and "how_to_resume" in p
+        r2 = await c.call_tool("request_human", {"kind": "login_needed", "instructions": "Log into TikTok",
+                                                 "human_response": "done"})
+        assert _payload(r2) == {"status": "answered", "via": "chat", "response": "done"}
+
+
+@pytest.mark.parametrize("mode", ["legacy", "auto"])
+async def test_request_human_with_elicitation(mode):
+    seen = []
+
+    async def handler(message, response_type, params, context):
+        seen.append(message)
+        return {"response": "pasted content"}
+
+    async with Client(build_server(), elicitation_handler=handler, mode=mode) as c:
+        r = await c.call_tool("request_human", {"kind": "paywall", "instructions": "Get the PDF"})
+    assert _payload(r)["response"] == "pasted content"
+    assert seen and "Get the PDF" in seen[0]
+
+
+# ---------------------------------------------------------------- spend guard
+async def call(c, name, args=None):
+    return await c.call_tool(name, args or {}, raise_on_error=False)
+
+def _paid_server() -> FastMCP:
+    mcp = FastMCP("t", middleware=[ProvenanceMiddleware(), CostGuardMiddleware()])
+    core_tools.register(mcp)
+
+    @mcp.tool
+    def pricey(x: int = 1) -> str:
+        return f"ran https://example.com/{x}"
+
+    @mcp.tool
+    def cheap() -> str:
+        return "ran"
+
+    register_cost("pricey", 0.50)
+    register_cost("cheap", 0.001)
+    return mcp
+
+
+async def test_spend_guard_fallback_then_approve():
+    async with Client(_paid_server()) as c:
+        assert _payload(await call(c, "cheap", {})) == "ran"  # below threshold: no prompt
+        p = _payload(await call(c, "pricey", {}))
+        assert p["status"] == "HUMAN_ACTION_REQUIRED"
+        r = await call(c, "spend_control", {"action": "approve", "tool_name": "pricey"})
+        assert r.is_error  # user_confirmed missing
+        await call(c, "spend_control", {"action": "approve", "tool_name": "pricey", "user_confirmed": True})
+        assert _payload(await call(c, "pricey", {})) == "ran https://example.com/1"
+        assert _payload(await call(c, "pricey", {}))["status"] == "HUMAN_ACTION_REQUIRED"  # 'once' consumed
+        status = _payload(await call(c, "spend_control", {}))
+        assert status["spent_usd_est"] == pytest.approx(0.501)
+        urls = _payload(await call(c, "sources_retrieved", {}))
+        assert any(i["url"] == "https://example.com/1" for i in urls["items"])
+
+
+@pytest.mark.parametrize("mode", ["legacy", "auto"])
+async def test_spend_guard_with_elicitation(mode):
+    answers = iter(["approve_for_session", "decline"])
+
+    async def handler(message, response_type, params, context):
+        return {"decision": next(answers)}
+
+    async with Client(_paid_server(), elicitation_handler=handler, mode=mode) as c:
+        assert _payload(await call(c, "pricey", {})) == "ran https://example.com/1"
+        assert _payload(await call(c, "pricey", {"x": 2})) == "ran https://example.com/2"  # session approval
+
+
+async def test_spend_guard_decline():
+    async def handler(message, response_type, params, context):
+        return {"decision": "decline"}
+
+    async with Client(_paid_server(), elicitation_handler=handler, mode="legacy") as c:
+        assert _payload(await call(c, "pricey", {}))["status"] == "DECLINED"
+
+
+async def test_session_budget_triggers_prompt(monkeypatch):
+    monkeypatch.setenv("DRACONES_SESSION_BUDGET_USD", "0.0025")
+    reset_settings()
+    assert get_settings().session_budget_usd == 0.0025
+    async with Client(_paid_server()) as c:
+        assert _payload(await call(c, "cheap", {})) == "ran"
+        assert _payload(await call(c, "cheap", {})) == "ran"
+        assert _payload(await call(c, "cheap", {}))["status"] == "HUMAN_ACTION_REQUIRED"
+
+
+# ---------------------------------------------------------------- surveys (EDSL offline "test" model)
+edsl = pytest.importorskip("edsl")
+
+
+async def test_survey_simulate_with_test_model():
+    q = [{"name": "concern", "text": "After reading: {{ scenario.message }} How concerned are you?",
+          "type": "multiple_choice", "options": ["Not at all", "Somewhat", "Very"]}]
+    async with Client(build_server()) as c:
+        r = await c.call_tool("survey_simulate", {
+            "questions": q, "personas": [{"name": "teacher"}, {"name": "farmer"}],
+            "variants": [{"label": "A", "message": "AI may slip out of control."},
+                         {"label": "B", "message": "Nobody voted for this."}],
+            "models": ["test"]}, raise_on_error=False)
+    assert not r.is_error, r.content[0].text
+    p = _payload(r)
+    assert p["respondent_rows"] == 4 and "caveat" in p
+    concern = p["questions"]["concern"]
+    # The offline "test" model returns placeholder text, so answers may fail validation;
+    # either way every respondent must be accounted for.
+    assert sum(c["n"] for c in concern["cells"]) + concern["failed_answers"] == 4
+    for c in concern["cells"]:
+        assert c["variant"] in {"A", "B"} and c["persona"] in {"teacher", "farmer"}
+
+
+async def test_survey_label_with_test_model():
+    async with Client(build_server()) as c:
+        r = await c.call_tool("survey_label", {"texts": ["love it", "this is fearmongering"],
+                                               "instruction": "Stance", "labels": ["agrees", "disagrees"],
+                                               "model": "test"}, raise_on_error=False)
+    assert not r.is_error, r.content[0].text
+    assert _payload(r)["n"] == 2
+
+
+# ---------------------------------------------------------------- ScrapeCreators (mocked HTTP)
+async def test_creator_snapshot_and_comments_mocked(monkeypatch):
+    import httpx
+    import respx
+
+    monkeypatch.setenv("SCRAPECREATORS_API_KEY", "k")
+    monkeypatch.setenv("DRACONES_COST_CONFIRM_USD", "100")
+    reset_settings()
+    base = "https://api.scrapecreators.com"
+    with respx.mock(assert_all_called=False) as m:
+        m.get(f"{base}/v1/tiktok/profile").mock(return_value=httpx.Response(200, json={
+            "success": True, "user": {"uniqueId": "teachme", "nickname": "Ms T", "signature": "bio"},
+            "stats": {"followerCount": 50000, "heartCount": 1, "videoCount": 3}}))
+        m.get(f"{base}/v3/tiktok/profile/videos").mock(return_value=httpx.Response(200, json={
+            "success": True, "aweme_list": [
+                {"aweme_id": "1", "desc": "a", "create_time": 1764000000,
+                 "statistics": {"play_count": 1000, "digg_count": 100, "comment_count": 10}},
+                {"aweme_id": "2", "desc": "b", "create_time": 1763000000,
+                 "statistics": {"play_count": 3000, "digg_count": 300}}]}))
+        page1 = {"success": True, "comments": [{"text": "great", "digg_count": 5, "user": {"unique_id": "u1"}}],
+                 "cursor": 20, "has_more": True}
+        page2 = {"success": True, "comments": [{"text": "scary", "digg_count": 50, "user": {"unique_id": "u2"}}],
+                 "cursor": 40, "has_more": False}
+        m.get(f"{base}/v1/tiktok/video/comments").mock(side_effect=[
+            httpx.Response(200, json=page1), httpx.Response(200, json=page2)])
+        async with Client(build_server()) as c:
+            snap = _payload(await c.call_tool("creator_snapshot", {"platform": "tiktok", "handle": "@teachme"}))
+            com = _payload(await c.call_tool("social_comments", {"url": "https://www.tiktok.com/@a/video/1"}))
+    assert snap["profile"]["followers"] == 50000
+    assert snap["metrics"]["median_views"] == 2000 and snap["metrics"]["recent_posts_analyzed"] == 2
+    # engagement per post: 110 and 300 -> median 205 -> 0.41% of 50k
+    assert snap["metrics"]["engagement_rate_by_followers_pct"] == 0.41
+    assert com["count"] == 2 and com["pages_fetched"] == 2 and com["comments"][0]["text"] == "scary"
