@@ -1,15 +1,15 @@
 # Dracones MCP
 
-MCP server for Dracones / AI-safety comms team.
+MCP server for Dracones / AI-safety comms teams.
 
 | Toolset | What it does |
 |---|---|
-| core (8) | A curated list of about 70 sources, playbook for tasks, page and PDF reading, double-checking quotes, handing steps to a human. |
-| aisafety (5) | Search and reading for LessWrong, the Alignment Forum and the EA Forum, plus AI-safety newsletters. `org_search` searches inside 17 org and pollster sites that have no API (FLI, AIPI, Pew, YouGov, Gallup, Epoch…). |
-| research (4) | Searching papers, fetching them, following their citations and downloading them. |
-| media (3) | News search, video search and video transcripts. |
-| social (5) | Social posts, comments and creator stats, plus X search. |
-| surveys (2) | Simulating survey answers from personas, and labelling survey responses. |
+| core | A curated list of about 70 sources, playbook for tasks, page and PDF reading, double-checking quotes, handing steps to a human. |
+| aisafety | Search and reading for LessWrong, the Alignment Forum and the EA Forum, plus AI-safety newsletters. `org_search` searches inside 17 org and pollster sites that have no API (FLI, AIPI, Pew, YouGov, Gallup, Epoch…). |
+| research | Searching papers, fetching them, following their citations and downloading them. |
+| media | News search, video search and video transcripts. |
+| social | Social posts, comments and creator stats, plus X search. |
+| surveys | Simulating survey answers from personas, and labelling survey responses. |
 
 ## External services
 
