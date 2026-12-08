@@ -11,7 +11,28 @@ MCP server for Dracones / AI-safety comms team.
 | social (5) | Social posts, comments and creator stats, plus X search. |
 | surveys (2) | Simulating survey answers from personas, and labelling survey responses. |
 
-It runs locally over stdio. It works with no vendor proxies or paid keys**. The free toolsets work out of the box, paid tools explain which key to set when called.
+## External services
+
+Set vars in `.env` (see `.env.example`). Everything is optinal. Prices here are estimates from the spend guard (`core/cost.py`). The guard asks a human before any call above `DRACONES_COST_CONFIRM_USD` (default $0.10) or once the session exceeds `DRACONES_SESSION_BUDGET_USD` (default $2).
+
+It runs locally over stdio. It works with no vendor proxies or paid keys. The free toolsets work out of the box, paid tools explain which key to set when called.
+
+
+| Service | Used by | Env var | Price estimate |
+|---|---|---|---|
+| xAI / Grok | Searches X posts (`x_search`). X blocks scrapers. Grok can search directly. | `XAI_API_KEY` (model: `XAI_MODEL`) | ~$0.08/call ($0.12 with video) |
+| ScrapeCreators | TikTok, Instagram, Reddit, etc (`social_fetch`, `social_comments`, `creator_snapshot`, `video_transcript` for non-YouTube). They all block scrapers, these handle proxies, logins, fixes. | `SCRAPECREATORS_API_KEY` | ~$0.002/credit (100 free). ~$0.002/call, $0.03 Instagram |
+| Expected Parrot (EDSL) | Runs LLM survey respondents (`survey_simulate`, `survey_label`). Uses LLMs to simuate personas across many models, and estimate survey results. | `EXPECTED_PARROT_API_KEY`, or provider keys such as `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`. Models: `DRACONES_EDSL_MODELS`. | ~$0.001/model call |
+| LLM for PaperQA2 | PaperQA, reads PDFs and answers questions, keeping papers out of agent's own context (`paperqa_ask`, `--extra paperqa`) | `PQA_LLM` plus that provider's key (e.g. `ANTHROPIC_API_KEY`) | provider token prices |
+| Apify (proxy) | Ready-made scrapers for odd sites (`apify_*`) | `APIFY_TOKEN` (actors: `DRACONES_APIFY_ACTORS`) | ~$0.25/actor run |
+| Influencers.club (proxy) | Database of millions of creators with audience stats (`influencers_club_*`) | none: run `uv run dracones-mcp auth influencers_club` | ~$0.05/call |
+| Scite (proxy) | Tags which papers support or dispute a claim, uses full texts (many paywalled) we wouldn't get (`scite_*`) | none: run `uv run dracones-mcp auth scite` | subscription |
+| Consensus (proxy) | Index of papers built to answer claim-level questions (`consensus_*`) | none: run `uv run dracones-mcp auth consensus` | subscription |
+| OpenAlex | Free catalog of about 250M papers, main data source (`papers_search`, `paper_get`, `paper_citations`, `verify_citation`) | `OPENALEX_API_KEY` (optional) | free |
+| Semantic Scholar | Paper ranking + full-text snipper search (`papers_search(source="semanticscholar")` · `s2_*` | `SEMANTIC_SCHOLAR_API_KEY` (optional, also passed to `s2_*`) | free |
+| Crossref | DOI lookup, `verify_citation` fallback | `DRACONES_CONTACT_EMAIL` (optional, for their polite pool) | free |
+
+Also using: GDELT and Google News RSS (`news_search`), YouTube search and captions (`video_search`, `video_transcript`), the forums, RSS feeds, `org_search`, `fetch_page`, `paper_search_*`, `playwright_*`, and local Whisper (`audio_transcribe`, `--extra whisper`).
 
 ---
 
@@ -27,11 +48,9 @@ uv run dracones-mcp list-tools
 
 ### Connect a client (local stdio)
 
-Replace `/path/to/dracones-mcp` with the absolute path of this repo.
-
 | Client | How |
 |---|---|
-| Claude Code | `claude mcp add dracones -- uv run --directory /path/to/dracones-mcp dracones-mcp` |
+| Claude Code | `claude mcp add dracones -- uv run --directory /path/to/dracones-mcp dracones-mcp` <br/><br/> Run one session in this directory with `claude --mcp-config '{"mcpServers":{"dracones":{"command":"uv","args":["run","--directory",".","dracones-mcp"]}}}'` |
 | Claude Desktop | `claude_desktop_config.json` → `{"mcpServers": {"dracones": {"command": "uv", "args": ["run", "--directory", "/path/to/dracones-mcp", "dracones-mcp"]}}}` |
 | Codex CLI (OpenAI) | `~/.codex/config.toml` → `[mcp_servers.dracones]` / `command = "uv"` / `args = ["run", "--directory", "/path/to/dracones-mcp", "dracones-mcp"]` |
 | Gemini CLI | `~/.gemini/settings.json` → same `mcpServers` JSON as Claude Desktop |
@@ -53,7 +72,7 @@ Every tool belongs to a toolset. `DRACONES_TOOLSETS=core,aisafety,research,media
 
 - **`find_sources(topic, kind?)`**: keyword search over a curated registry (`src/dracones_mcp/data/sources.yaml`, about 70 entries; the 17 with a `search:` block are also searchable inside with `org_search`). It covers AI-safety forums and newsletters, orgs, polling (Pew, YouGov, AIPI, Gallup, AP-NORC…), persuasion research, analog campaigns (Yale climate comms, Truth Initiative), legislation (Congress.gov, GovInfo hearings, Open States), incident databases, news, ad libraries, survey panels and methods guides. Each entry says **which tool to use** for it and gives caveats (bias, paywall, advocacy-funded…). Topic tags score above name/notes matches.
 <br/><br/>
-- **`get_guide(name?)`**: playbooks in `data/guides/*.md`, one per Notion task category (`finding-studies`, `finding-quotes`, `media-coverage`, `influencers`, `ideation`, `predicting-reactions`, `sentiment`, `survey-writing`) plus `overview` and `human-handoff`. Each gives a tool sequence, quality checklists and pitfalls. Also exposed as resources (`dracones://guides/{name}`) and prompts.
+- **`get_guide(name?)`**: playbooks in `data/guides/*.md`, one per Notion task category (`finding-studies`, `public-opinion`, `finding-quotes`, `media-coverage`, `influencers`, `ideation`, `predicting-reactions`, `sentiment`, `survey-writing`) plus `overview` and `human-handoff`. Each gives a tool sequence, quality checklists and pitfalls. Also exposed as resources (`dracones://guides/{name}`) and prompts.
 <br/><br/>
 - **`fetch_page(url, max_chars, offset, find?)`**: HTML → readable markdown (selectolax + markdownify, with nav/footer/scripts stripped). PDFs → text per page (pypdf, ligatures normalized), with a note that tables may come out scrambled. LessWrong/AF/EA Forum post URLs are routed to the forum's markdown API. Long pages are paged with `offset`.
   - `find="term|synonym"` returns only where the text occurs: PDF page, `char_offset` (then read around it with `offset`) and a snippet. Multi-word terms match across line breaks. Made for 50-page poll toplines and reports.
@@ -352,8 +371,9 @@ tests/                 offline unit + in-memory MCP tests, stdio end-to-end test
 scripts/smoke.py       call one tool per toolset and eyeball the output
 ```
 
-## To add
+## Up next
 
-- Influencer databases with audience data: Modash and HypeAuditor adapters (sales-gated).
-- TikTok Creative Center (trends, sounds, top ads): there's no public API, so it relies on Apify actors or the browser.
-- Official Meta Ad Library API. Reddit API. Congress.gov and Open States APIs (bill status). Podscan (podcast transcript search).
+- [ ] Curating the list of sources and guides.
+- [ ] Influencer databases with audience data: Modash and HypeAuditor adapters (sales-gated).
+- [ ] TikTok Creative Center (trends, sounds, top ads): there's no public API, so it relies on Apify actors or the browser.
+- [ ] Official Meta Ad Library API. Reddit API. Congress.gov and Open States APIs (bill status). Podscan (podcast transcript search).
