@@ -387,3 +387,31 @@ async def test_creator_snapshot_and_comments_mocked(monkeypatch):
     # engagement per post: 110 and 300 -> median 205 -> 0.41% of 50k
     assert snap["metrics"]["engagement_rate_by_followers_pct"] == 0.41
     assert com["count"] == 2 and com["pages_fetched"] == 2 and com["comments"][0]["text"] == "scary"
+
+
+async def test_news_search_gdelt_429_cooldown_and_messages(monkeypatch):
+    import httpx
+    import respx
+
+    from dracones_mcp.core import http
+
+    gdelt = "https://api.gdeltproject.org/api/v2/doc/doc"
+    rss = '<rss><channel><item><title>AI story - Outlet</title><source url="https://o.com">Outlet</source></item></channel></rss>'
+    with respx.mock(assert_all_called=False) as m:
+        g = m.get(gdelt).mock(return_value=httpx.Response(429, text="Please limit requests to one every 5 seconds"))
+        m.get(url__startswith="https://news.google.com/rss/search").mock(return_value=httpx.Response(200, text=rss))
+        async with Client(build_server()) as c:
+            tl = await c.call_tool("news_search", {"query": "AI", "mode": "volume_timeline"}, raise_on_error=False)
+            arts = await c.call_tool("news_search", {"query": "AI"}, raise_on_error=False)
+    assert tl.is_error and "rate-limiting" in tl.content[0].text and "2 min" in tl.content[0].text
+    assert g.call_count == 1  # no retries into the penalty, and the second call skipped GDELT
+    out = _payload(arts)
+    assert out["source"] == "googlenews" and "rate-limiting" in out["note"]
+
+    async def down(*a, **kw):
+        raise http.UnreachableError("GDELT unreachable after 2 attempts: ReadTimeout")
+
+    monkeypatch.setattr(http, "get_text", down)
+    async with Client(build_server()) as c:
+        r = await c.call_tool("news_search", {"query": "AI", "mode": "tone_timeline"}, raise_on_error=False)
+    assert r.is_error and "unreachable" in r.content[0].text and "not a rate limit" in r.content[0].text

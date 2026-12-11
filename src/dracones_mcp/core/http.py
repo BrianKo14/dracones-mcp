@@ -10,6 +10,7 @@ import json
 import sqlite3
 import threading
 import time
+from contextlib import closing
 from typing import Any
 
 import httpx
@@ -63,6 +64,18 @@ class UpstreamError(ToolError):
 class UnreachableError(UpstreamError):
     """The service is down or overloaded (no connection, or 429/5xx after all retries),
     as opposed to rejecting the request. Callers with a mirror can fall back on this."""
+
+
+class RateLimitedError(UnreachableError):
+    """The service answered 429, or is in a cooldown some process on this machine
+    recorded after a 429. `retry_in` is the seconds left (0 if unknown)."""
+
+    def __init__(self, service: str, retry_in: float = 0.0, detail: str = ""):
+        self.service = service
+        self.retry_in = max(0.0, retry_in)
+        when = f"in about {int(self.retry_in) + 1} s" if self.retry_in else "later"
+        msg = f"{service} is rate-limiting this IP (HTTP 429); retry {when}."
+        super().__init__(f"{msg} {detail}".strip())
 
 
 def looks_like_bot_wall(text: str) -> bool:
@@ -156,12 +169,20 @@ async def request(
     timeout: float | None = None,
     min_interval: float = 0.0,
     retry_wait: float = 0.0,
+    cooldown: float = 0.0,
+    limited_marker: str = "",
 ) -> Any:
     """HTTP request with retries/backoff, optional caching, bot-wall detection.
 
     Returns parsed JSON (expect="json") or text (expect="text").
     `min_interval` spaces out requests to the same service (e.g. GDELT allows one
-    every 5s). `retry_wait` is a minimum backoff between retries.
+    every 5s), across every server process on this machine, since they share the IP.
+    `retry_wait` is a minimum backoff between retries.
+    `cooldown`: on a 429, don't retry. Record a cooldown of this many seconds that
+    all processes respect, and raise RateLimitedError (also during the cooldown,
+    without calling the service). For APIs that penalize retries while limited.
+    `limited_marker`: a body prefix that means "rate-limited" even with HTTP 200
+    (treated like a 429, and never cached).
     """
     params = {k: v for k, v in (params or {}).items() if v is not None}
     headers_sig = ",".join(sorted((headers or {}).keys()))  # never cache secrets themselves
@@ -173,8 +194,8 @@ async def request(
 
     last_exc: Exception | None = None
     for attempt in range(retries + 1):
-        if min_interval:
-            await _throttle(service, min_interval)
+        if min_interval or cooldown:
+            await _wait_turn(service, min_interval)
         try:
             resp = await client().request(
                 method,
@@ -189,7 +210,13 @@ async def request(
             await asyncio.sleep(max(retry_wait, min(2**attempt, 8)))
             continue
 
-        if resp.status_code in RETRY_STATUS and attempt < retries:
+        limited = resp.status_code == 429 or bool(
+            limited_marker and resp.text.lstrip().startswith(limited_marker))
+        if limited and cooldown:
+            wait = max(cooldown, _retry_after(resp) or 0)
+            start_cooldown(service, wait)
+            raise RateLimitedError(service, wait, resp.text[:200])
+        if (limited or resp.status_code in RETRY_STATUS) and attempt < retries:
             wait = max(retry_wait, _retry_after(resp) or min(2**attempt, 8))
             await asyncio.sleep(wait)
             continue
@@ -202,6 +229,8 @@ async def request(
                 f"{service} refused the request ({resp.status_code}). Check the API key/plan. "
                 f"Response: {text[:300]}"
             )
+        if limited:
+            raise RateLimitedError(service, _retry_after(resp) or 0, text[:300])
         if resp.status_code in RETRY_STATUS:
             raise UnreachableError(f"{service} returned HTTP {resp.status_code}: {text[:500]}")
         if resp.status_code >= 400:
@@ -223,17 +252,62 @@ async def request(
     )
 
 
-_throttle_locks: dict[str, asyncio.Lock] = {}
-_last_call: dict[str, float] = {}
+# ---------------------------------------------------------------------------
+# Throttle + cooldown, shared by all server processes through the cache file.
+# Several servers run at once (one per Claude/Codex session, A/B arms), and a
+# rate limit like GDELT's is per IP, so in-memory spacing isn't enough.
+# ---------------------------------------------------------------------------
+def _throttle_db() -> sqlite3.Connection:
+    path = get_settings().cache_path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(str(path), timeout=10, isolation_level=None)
+    db.execute("CREATE TABLE IF NOT EXISTS throttle "
+               "(service TEXT PRIMARY KEY, next_slot REAL, cool_until REAL)")
+    return db
 
 
-async def _throttle(service: str, min_interval: float) -> None:
-    lock = _throttle_locks.setdefault(service, asyncio.Lock())
-    async with lock:
-        wait = _last_call.get(service, 0.0) + min_interval - time.monotonic()
-        if wait > 0:
-            await asyncio.sleep(wait)
-        _last_call[service] = time.monotonic()
+def _reserve_slot(service: str, min_interval: float) -> float:
+    """Atomically book the next free request slot. Returns seconds to wait for it.
+    Raises RateLimitedError during a cooldown."""
+    with closing(_throttle_db()) as db:
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            row = db.execute("SELECT next_slot, cool_until FROM throttle WHERE service=?",
+                             (service,)).fetchone()
+            now = time.time()
+            next_slot, cool_until = row or (0.0, 0.0)
+            if cool_until > now:
+                raise RateLimitedError(service, cool_until - now)
+            slot = max(now, next_slot)
+            db.execute("INSERT INTO throttle (service, next_slot, cool_until) VALUES (?, ?, 0) "
+                       "ON CONFLICT(service) DO UPDATE SET next_slot=excluded.next_slot",
+                       (service, slot + min_interval))
+        finally:
+            db.execute("COMMIT")
+    return slot - now
+
+
+def cooldown_left(service: str) -> float:
+    with closing(_throttle_db()) as db:
+        row = db.execute("SELECT cool_until FROM throttle WHERE service=?", (service,)).fetchone()
+    return max(0.0, (row[0] if row else 0.0) - time.time())
+
+
+def start_cooldown(service: str, seconds: float) -> None:
+    """Make every process fail fast on `service` for `seconds`."""
+    with closing(_throttle_db()) as db:
+        db.execute("INSERT INTO throttle (service, next_slot, cool_until) VALUES (?, 0, ?) "
+                   "ON CONFLICT(service) DO UPDATE SET cool_until=excluded.cool_until",
+                   (service, time.time() + seconds))
+
+
+async def _wait_turn(service: str, min_interval: float) -> None:
+    wait = await asyncio.to_thread(_reserve_slot, service, min_interval)
+    if wait > 0:
+        await asyncio.sleep(wait)
+        left = await asyncio.to_thread(cooldown_left, service)  # a 429 may have arrived meanwhile
+        if left:
+            raise RateLimitedError(service, left)
 
 
 def _retry_after(resp: httpx.Response) -> float | None:

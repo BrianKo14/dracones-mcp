@@ -356,3 +356,51 @@ async def test_check_claim_without_backend(monkeypatch):
     monkeypatch.setattr(checker, "backends", lambda: [])
     r = await ct._check_claim({"abstract": "x"}, "claim", False)
     assert r["verdict"] == "skipped"
+
+
+# ---------------------------------------------------------------- shared throttle / 429 cooldown
+def test_throttle_slots_are_shared_through_the_db():
+    from dracones_mcp.core import http
+
+    # Each call opens its own connection, as a separate server process would.
+    assert http._reserve_slot("Svc", 6.0) == 0
+    assert 5.9 < http._reserve_slot("Svc", 6.0) <= 6.0
+    assert 11.9 < http._reserve_slot("Svc", 6.0) <= 12.0
+    assert http._reserve_slot("Other", 6.0) == 0
+
+
+async def test_429_with_cooldown_fails_fast_without_retrying():
+    import httpx
+    import pytest
+    import respx
+
+    from dracones_mcp.core import http
+
+    with respx.mock() as mock:
+        route = mock.get("https://api.example.org/x").mock(return_value=httpx.Response(429, text="slow down"))
+        with pytest.raises(http.RateLimitedError) as e:
+            await http.get_text("https://api.example.org/x", service="Svc", retries=2, cooldown=60)
+        assert route.call_count == 1 and e.value.retry_in == 60
+        with pytest.raises(http.RateLimitedError):  # in cooldown: no request at all
+            await http.get_text("https://api.example.org/x", service="Svc", retries=2, cooldown=60)
+        assert route.call_count == 1
+    assert 55 < http.cooldown_left("Svc") <= 60
+    assert isinstance(e.value, http.UnreachableError)  # mirrors' fallbacks still catch it
+
+
+async def test_limited_marker_on_200_is_a_rate_limit_and_not_cached():
+    import httpx
+    import pytest
+    import respx
+
+    from dracones_mcp.core import http
+
+    kw = {"service": "Svc", "cache_ttl": 900, "cooldown": 60, "limited_marker": "Please limit requests"}
+    with respx.mock() as mock:
+        mock.get("https://api.example.org/y").mock(side_effect=[
+            httpx.Response(200, text="Please limit requests to one every 5 seconds"),
+            httpx.Response(200, text="real data")])
+        with pytest.raises(http.RateLimitedError):
+            await http.get_text("https://api.example.org/y", **kw)
+        http.start_cooldown("Svc", 0)  # cooldown over
+        assert await http.get_text("https://api.example.org/y", **kw) == "real data"

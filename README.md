@@ -181,7 +181,7 @@ Every tool belongs to a toolset. `DRACONES_TOOLSETS=core,aisafety,research,media
 <br/><br/>
 - **`news_search(query, days, mode, source, sort)`**:
   - **GDELT DOC 2.0** supports full query syntax (`sourcecountry:US`, `domain:`, phrases). `mode="articles"` returns stories. `volume_timeline`/`tone_timeline` return coverage per day, which shows when a story peaked.
-  - GDELT allows about 1 request per 5 s per IP. We throttle to 6 s, and **fall back to Google News RSS** for article searches when GDELT is rate-limited. `source="googlenews"` queries it directly. Google News results have headline, outlet, outlet site and date but **no article link**: its redirect links are long and open a consent page instead of the article, so we drop them. Default `limit` is 10.
+  - GDELT allows about 1 request per 5 s per IP and keeps refusing for a while after a burst. We space calls 6 s apart across every server process on the machine (shared through the cache DB, since A/B arms and parallel sessions share the IP). After a 429 we don't retry: every process skips GDELT for 2 minutes and fails fast. Article searches **fall back to Google News RSS** when GDELT is rate-limited or unreachable, and timeline errors say which of the two happened. `source="googlenews"` queries it directly. Google News results have headline, outlet, outlet site and date but **no article link**: its redirect links are long and open a consent page instead of the article, so we drop them. Default `limit` is 10.
 
 </details>
 

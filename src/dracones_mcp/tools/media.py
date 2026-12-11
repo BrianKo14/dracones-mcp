@@ -339,25 +339,33 @@ def register(mcp: FastMCP) -> None:
                   "maxrecords": min(limit, 250), "sort": "HybridRel" if sort == "relevance" else "DateDesc"}
         try:
             raw = await http.get_text("https://api.gdeltproject.org/api/v2/doc/doc", params=params,
-                                      cache_ttl=900, service="GDELT", timeout=45, retries=2,
-                                      min_interval=6.0, retry_wait=8)
-        except http.UpstreamError as e:
-            limited = "429" in str(e) or "unreachable" in str(e)
-            if limited and mode == "articles":
-                out = await _google_news(_strip_gdelt_operators(query), days, limit)
-                out["note"] = ("GDELT was rate-limited or unreachable; fell back to Google News. "
-                               + out.get("note", ""))
-                return out
-            if limited:
-                raise http.UpstreamError(
-                    "GDELT rate limit (about 1 request per 5+ seconds, shared by everyone on this IP). "
-                    "Wait a minute and retry. Timelines are only available from GDELT."
-                ) from None
-            raise
-        try:
+                                      cache_ttl=900, service="GDELT", timeout=45, retries=1,
+                                      min_interval=6.0, retry_wait=8, cooldown=GDELT_COOLDOWN,
+                                      limited_marker="Please limit requests")
             import json
 
             data = json.loads(raw)
+        except http.UnreachableError as e:
+            limited = isinstance(e, http.RateLimitedError)
+            why = ("GDELT is rate-limiting this IP" if limited
+                   else f"GDELT is unreachable ({str(e)[:150]})")
+            if mode == "articles":
+                out = await _google_news(_strip_gdelt_operators(query), days, limit)
+                out["note"] = f"{why}; fell back to Google News. " + out.get("note", "")
+                return out
+            if limited:
+                raise http.UpstreamError(
+                    f"{why}. It allows about 1 request per 5 s per IP, counted across every "
+                    "program on this machine, and keeps refusing for a while after a burst. "
+                    f"Retry in about {max(1, round(e.retry_in / 60))} min. Until then the server "
+                    "won't call GDELT, so retrying sooner just repeats this message. "
+                    "Timelines are only available from GDELT. For a rough stand-in meanwhile, count "
+                    'dated headlines from news_search(source="googlenews") (capped at ~100 items).'
+                ) from None
+            raise http.UpstreamError(
+                f"{why}. This is a network or server problem, not a rate limit. "
+                "Retry later. Timelines are only available from GDELT."
+            ) from None
         except ValueError:
             raise http.UpstreamError(f"GDELT: {raw.strip()[:300]}") from None
         if mode == "articles":
@@ -398,6 +406,11 @@ def _google_news_item(e: Any) -> dict[str, Any]:
     published = e.get("published_parsed")
     date = time.strftime("%Y-%m-%d %H:%M", published) if published else e.get("published")
     return {"title": title, "outlet": outlet, "site": site, "date": date}
+
+
+# After a 429, how long every server process on this machine stops calling GDELT.
+# Each call during a penalty seems to extend it, so we fail fast instead of retrying.
+GDELT_COOLDOWN = 120.0
 
 
 def _strip_gdelt_operators(q: str) -> str:
