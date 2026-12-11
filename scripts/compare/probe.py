@@ -28,7 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from server import MCP_CMD  # noqa: E402  (same launch command as the arms)
 
 from dracones_mcp.config import ALL_PROXIES, ALL_TOOLSETS, HOME_DIR, Settings  # noqa: E402
-from dracones_mcp.proxies import NAMESPACES  # noqa: E402
+from dracones_mcp.proxies import NAMESPACES, is_authorized  # noqa: E402
 
 # (id, name, kind, env vars (any one is enough), tools that need it, one-line description)
 SERVICES = [
@@ -115,7 +115,10 @@ def main() -> None:
     for sid, name, kind, keys, used_by, about in SERVICES:
         set_keys = [k for k in keys if env.get(k)]
         out["services"].append({"id": sid, "name": name, "kind": kind, "about": about, "env": keys, "set": set_keys,
-                                "configured": bool(set_keys), "tools": [t for t in used_by if t in names]})
+                                "configured": bool(set_keys), "tools": [t for t in used_by if t in names],
+                                # Set in the shell that started the compare UI: beats .env, so the UI can't change it.
+                                "from_shell": [k for k in keys if os.environ.get(k)],
+                                "secret": [k for k in keys if k.endswith(("_KEY", "_TOKEN"))]})
 
     proxy_log = dict(re.findall(r"\[dracones-mcp\] proxy (\w+): (.+)", stderr))
     out["proxies"] = []
@@ -124,8 +127,11 @@ def main() -> None:
         n = sum(1 for t in names if t.startswith(prefix))
         enabled = p in settings.enabled_proxies
         status = "off" if not enabled else ("connected" if n else "not connected")
+        auth = PROXY_AUTH.get(p, "none")
+        ready = (is_authorized(settings, p) if auth == "oauth" else bool(env.get(auth)) if auth != "none" else True)
         out["proxies"].append({"name": p, "about": PROXY_ABOUT.get(p, ""), "enabled": enabled, "status": status, "tools": n,
-                               "detail": proxy_log.get(p, ""), "auth": PROXY_AUTH.get(p, "none")})
+                               "detail": proxy_log.get(p, ""), "auth": auth, "auth_ready": ready})
+    out["proxies_from_shell"] = bool(os.environ.get("DRACONES_PROXIES"))
 
     out["extras"] = [{"name": n, "about": about, "installed": importlib.util.find_spec(mod) is not None, "tools": used}
                      for n, mod, used, about in EXTRAS]

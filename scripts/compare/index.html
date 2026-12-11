@@ -163,6 +163,20 @@ details.trace[open] > summary::before { transform: rotate(90deg); }
 .dot.ok { background: var(--ok); } .dot.off { background: var(--line); } .dot.warn { background: var(--warn); }
 .snaplink { color: var(--accent); cursor: pointer; text-decoration: none; }
 .snaplink:hover { text-decoration: underline; }
+/* setup controls in the drawer */
+.mini { border: 1px solid var(--line); background: var(--panel); color: var(--muted); border-radius: 6px; padding: 1px 8px; font-size: 11.5px; cursor: pointer; margin-left: 4px; white-space: nowrap; }
+.mini:hover { color: var(--ink); } .mini:disabled { opacity: .5; cursor: default; }
+.mini.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.cfgform { display: flex; gap: 6px; align-items: center; padding: 6px 0 8px 14px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.cfgform input, .cfgform select { flex: 1; min-width: 160px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); font: 12px var(--mono); }
+.cfgerr { color: var(--err); font-size: 11.5px; display: block; text-align: right; }
+.cfgnote { font-size: 12px; color: var(--muted); background: var(--soft); border-radius: 8px; padding: 8px 10px; margin-top: 14px; }
+.switch { position: relative; display: inline-block; width: 28px; height: 16px; vertical-align: middle; margin-left: 6px; }
+.switch input { opacity: 0; width: 0; height: 0; }
+.switch i { position: absolute; inset: 0; border-radius: 999px; background: var(--line); cursor: pointer; transition: background .15s; }
+.switch i::after { content: ""; position: absolute; width: 12px; height: 12px; left: 2px; top: 2px; border-radius: 50%; background: #fff; transition: transform .15s; }
+.switch input:checked + i { background: var(--accent); } .switch input:checked + i::after { transform: translateX(12px); }
+.switch input:disabled + i { opacity: .45; cursor: default; }
 .empty-state { color: var(--faint); text-align: center; padding: 70px 20px; font-size: 13.5px; line-height: 1.7; }
 .blindnote { font-size: 12px; color: var(--muted); }
 
@@ -385,10 +399,63 @@ async function loadMcp() {
   const st = mcp.status;
   $("#mcpDot").className = "dot " + (mcp.probing && !st ? "running" : st?.ok ? "done" : st ? "error" : "queued");
   $("#mcpLabel").textContent = !st ? "Checking MCP…" : st.ok ? `Dracones MCP · ${st.tools.length} tools` : "Dracones MCP · not starting";
-  if ($("#drawer").classList.contains("open") && !mcp.snapshot) renderDrawer();
+  // Don't re-render under the cursor while someone is typing a key.
+  const typing = $("#dbody").contains(document.activeElement) && /INPUT|SELECT/.test(document.activeElement.tagName);
+  if ($("#drawer").classList.contains("open") && !mcp.snapshot && !typing) renderDrawer();
   clearTimeout(mcp.timer);
-  if (mcp.probing) mcp.timer = setTimeout(loadMcp, 1000);
+  const jobsRunning = Object.values(mcp.jobs || {}).some((j) => j.status === "running");
+  if (mcp.probing || jobsRunning) mcp.timer = setTimeout(loadMcp, mcp.probing ? 1000 : 2000);
 }
+
+/* ---------- MCP setup: keys, proxies, extras (saved to the repo's .env) ---------- */
+const cfg = { editing: null, drafts: {}, busy: {}, errors: {} };
+async function configure(k, body) {
+  cfg.busy[k] = true; cfg.errors[k] = ""; renderDrawer();
+  try {
+    await api("/api/mcp/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (body.kind === "env" && !body.remove) { cfg.editing = null; delete cfg.drafts[k]; }
+    mcp.probing = true;
+  } catch (e) { cfg.errors[k] = e.message; }
+  cfg.busy[k] = false; renderDrawer(); loadMcp();
+}
+function keyForm(k, vars, secretVars) {
+  const sel = cfg.drafts[k + ":var"] || vars[0];
+  const type = secretVars.includes(sel) ? "password" : "text";
+  return `<div class="cfgform" data-k="${esc(k)}" data-var="${esc(vars[0])}">
+    ${vars.length > 1 ? `<select data-draft="${esc(k)}:var">${vars.map((v) => `<option ${v === sel ? "selected" : ""}>${esc(v)}</option>`).join("")}</select>` : `<span class="mono">${esc(sel)}</span>`}
+    <input type="${type}" autocomplete="off" spellcheck="false" placeholder="paste value" data-draft="${esc(k)}" value="${esc(cfg.drafts[k] || "")}">
+    <button class="mini primary" data-act="save" data-k="${esc(k)}" ${cfg.busy[k] ? "disabled" : ""}>Save</button>
+    <button class="mini" data-act="cancel">Cancel</button></div>`;
+}
+const errLine = (k) => cfg.errors[k] ? `<span class="cfgerr">${esc(cfg.errors[k])}</span>` : "";
+function jobView(key) {
+  const j = (mcp.jobs || {})[key];
+  if (!j) return "";
+  if (j.status === "running") return `<span class="pill"><i class="spin" style="display:inline-block;vertical-align:-1px"></i> ${key.startsWith("auth:") ? "waiting for sign-in in your browser…" : "installing…"}</span>`;
+  return j.status === "error" ? `<span class="pill bad" title="${esc(j.log)}">failed (hover for log)</span>` : "";
+}
+$("#dbody").addEventListener("input", (e) => { const d = e.target.dataset.draft; if (d) cfg.drafts[d] = e.target.value; });
+$("#dbody").addEventListener("change", (e) => {
+  const t = e.target;
+  if (t.dataset.draft?.endsWith(":var")) { cfg.drafts[t.dataset.draft] = t.value; renderDrawer(); }
+  if (t.dataset.proxy) configure("proxy:" + t.dataset.proxy, { kind: "proxy", name: t.dataset.proxy, on: t.checked });
+});
+$("#dbody").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && e.target.dataset.draft) { e.preventDefault(); e.target.closest(".cfgform").querySelector("[data-act=save]").click(); }
+});
+$("#dbody").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-act]"); if (!b) return;
+  const { act, k } = b.dataset;
+  if (act === "edit") { cfg.editing = k; renderDrawer(); $(`#dbody [data-draft="${CSS.escape(k)}"]`)?.focus(); }
+  else if (act === "cancel") { cfg.editing = null; renderDrawer(); }
+  else if (act === "save") {
+    const v = cfg.drafts[k + ":var"] || b.closest(".cfgform").dataset.var;
+    configure(k, { kind: "env", var: v, value: cfg.drafts[k] || "" });
+  }
+  else if (act === "remove") (async () => { for (const v of b.dataset.vars.split(",")) await configure(k, { kind: "env", var: v, remove: true }); })();
+  else if (act === "auth") configure(k, { kind: "auth", name: b.dataset.name }).then(() => setTimeout(loadMcp, 500));
+  else if (act === "install") configure(k, { kind: "extra", name: b.dataset.name }).then(() => setTimeout(loadMcp, 500));
+});
 function openDrawer(snapshot = null) {
   mcp.snapshot = snapshot;
   $("#drawer").classList.add("open"); $("#drawer").setAttribute("aria-hidden", "false"); $("#scrim").hidden = false;
@@ -421,14 +488,55 @@ function renderDrawer() {
 
   let h = st.ok ? "" : `<div class="errbox" style="margin:14px 0">${esc(st.error)}${st.stderr ? "\n\n" + esc(st.stderr) : ""}</div>`;
 
+  if (live) h += `<div class="cfgnote">Changes are saved to the repo's <span class="mono">.env</span> (gitignored) and apply to the next run. Runs already going keep their setup. Key values are never shown here.</div>`;
+
   // Services
   h += `<div class="dsec"><h4>Services <small>${(st.services || []).filter((s) => s.configured).length} of ${(st.services || []).length} set up</small></h4>`;
   for (const s of st.services || []) {
     const cls = s.configured ? "ok" : s.kind === "paid" ? "warn" : "off";
-    const right = s.configured ? `<span class="mono nowrap">${esc(s.set.join(", "))} ✓</span>` : `not set: <span class="mono">${esc(s.env.join(" / "))}</span>`;
-    h += `<div class="row"><i class="dot ${cls}"></i><span class="nm2">${esc(s.name)}${about(s)}<span class="sub">${esc(s.kind)}${s.tools.length ? " · " + esc(s.tools.join(", ")) : ""}</span></span><span class="rt">${right}</span></div>`;
+    const k = "svc:" + s.id;
+    let right = s.configured ? `<span class="mono nowrap">${esc(s.set.join(", "))} ✓</span>` : `not set: <span class="mono">${esc(s.env.join(" / "))}</span>`;
+    if (live && s.from_shell?.length) right += `<span class="sub">set in the shell that started this UI</span>`;
+    else if (live && cfg.editing !== k) {
+      const verb = (s.secret || []).length ? "key" : "value";
+      right += s.configured
+        ? `<br><button class="mini" data-act="edit" data-k="${k}">Change</button><button class="mini" data-act="remove" data-k="${k}" data-vars="${esc(s.set.join(","))}" ${cfg.busy[k] ? "disabled" : ""}>Remove</button>`
+        : `<br><button class="mini" data-act="edit" data-k="${k}">Add ${verb}</button>`;
+    }
+    h += `<div class="row"><i class="dot ${cls}"></i><span class="nm2">${esc(s.name)}${about(s)}<span class="sub">${esc(s.kind)}${s.tools.length ? " · " + esc(s.tools.join(", ")) : ""}</span></span><span class="rt">${right}${errLine(k)}</span></div>`;
+    if (live && cfg.editing === k) h += keyForm(k, s.env, s.secret || []);
   }
   h += `</div>`;
+
+  // Proxies
+  const proxies = st.proxies || [];
+  h += `<div class="dsec"><h4>Vendor proxies <small>${proxies.filter((p) => p.enabled).length} enabled · DRACONES_PROXIES</small></h4>`;
+  for (const p of proxies) {
+    const pill = p.status === "connected" ? `<span class="pill good">connected · ${p.tools} tools</span>` : p.status === "off" ? `<span class="pill">off</span>` : `<span class="pill bad">not connected</span>`;
+    const k = "proxy:" + p.name;
+    let ctl = "";
+    if (live) {
+      ctl = `<label class="switch" title="${p.enabled ? "Turn off" : "Turn on"} for the next runs"><input type="checkbox" data-proxy="${esc(p.name)}" ${p.enabled ? "checked" : ""} ${st.proxies_from_shell || cfg.busy[k] ? "disabled" : ""}><i></i></label>`;
+      if (p.auth === "oauth" && !p.auth_ready) ctl += `<br>${jobView("auth:" + p.name) || `<button class="mini" data-act="auth" data-k="${k}" data-name="${esc(p.name)}" title="Opens the vendor's sign-in page in your browser">Sign in</button>`}`;
+      else if (p.auth !== "oauth" && p.auth !== "none" && !p.auth_ready && cfg.editing !== k) ctl += `<br><button class="mini" data-act="edit" data-k="${k}">Add ${esc(p.auth)}</button>`;
+    }
+    h += `<div class="row"><i class="dot ${p.status === "connected" ? "ok" : p.status === "off" ? "off" : "error"}"></i><span class="nm2">${esc(p.name)}${about(p)}${p.detail ? `<span class="sub">${esc(p.detail)}</span>` : ""}</span><span class="rt">${pill}${ctl}${errLine(k)}</span></div>`;
+    if (live && cfg.editing === k) h += keyForm(k, [p.auth], [p.auth]);
+  }
+  if (live && st.proxies_from_shell) h += `<div class="cfgnote">DRACONES_PROXIES is set in the shell that started this UI, so it can't be changed here.</div>`;
+  h += `</div>`;
+
+  // Extras + spend guard
+  h += `<div class="dsec"><h4>Optional extras</h4>`;
+  for (const x of st.extras || []) {
+    const k = "extra:" + x.name;
+    const right = x.installed ? "installed"
+      : live ? (jobView(k) || `<span class="mono">uv sync --extra ${esc(x.name)}</span><br><button class="mini" data-act="install" data-k="${k}" data-name="${esc(x.name)}">Install</button>`)
+      : `<span class="mono">uv sync --extra ${esc(x.name)}</span>`;
+    h += `<div class="row"><i class="dot ${x.installed ? "ok" : "off"}"></i><span class="nm2">${esc(x.name)}${about(x)}<span class="sub">${esc(x.tools.join(", "))}</span></span><span class="rt">${right}${errLine(k)}</span></div>`;
+  }
+  h += `</div>`;
+  if (st.limits) h += `<div class="dsec"><h4>Spend guard</h4><div class="row"><span>Asks a human above</span><span class="rt">$${st.limits.cost_confirm_usd.toFixed(2)} per call · $${st.limits.session_budget_usd.toFixed(2)} per session</span></div></div>`;
 
   // Tools by toolset
   h += `<div class="dsec"><h4>Tools <small>${st.tools.length}</small></h4>`;
@@ -444,21 +552,6 @@ function renderDrawer() {
     h += `</div>`;
   }
   h += `</div>`;
-
-  // Proxies
-  const proxies = st.proxies || [];
-  h += `<div class="dsec"><h4>Vendor proxies <small>${proxies.filter((p) => p.enabled).length} enabled · DRACONES_PROXIES</small></h4>`;
-  for (const p of proxies) {
-    const pill = p.status === "connected" ? `<span class="pill good">connected · ${p.tools} tools</span>` : p.status === "off" ? `<span class="pill">off</span>` : `<span class="pill bad">not connected</span>`;
-    h += `<div class="row"><i class="dot ${p.status === "connected" ? "ok" : p.status === "off" ? "off" : "error"}"></i><span class="nm2">${esc(p.name)}${about(p)}${p.detail ? `<span class="sub">${esc(p.detail)}</span>` : ""}</span><span class="rt">${pill}</span></div>`;
-  }
-  h += `</div>`;
-
-  // Extras + spend guard
-  h += `<div class="dsec"><h4>Optional extras</h4>`;
-  for (const x of st.extras || []) h += `<div class="row"><i class="dot ${x.installed ? "ok" : "off"}"></i><span class="nm2">${esc(x.name)}${about(x)}<span class="sub">${esc(x.tools.join(", "))}</span></span><span class="rt">${x.installed ? "installed" : `<span class="mono">uv sync --extra ${esc(x.name)}</span>`}</span></div>`;
-  h += `</div>`;
-  if (st.limits) h += `<div class="dsec"><h4>Spend guard</h4><div class="row"><span>Asks a human above</span><span class="rt">$${st.limits.cost_confirm_usd.toFixed(2)} per call · $${st.limits.session_budget_usd.toFixed(2)} per session</span></div></div>`;
   $("#dbody").innerHTML = h;
 }
 

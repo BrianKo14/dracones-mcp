@@ -76,6 +76,10 @@ def oauth_client(settings: Settings, name: str) -> Client:
     return Client(url, auth=_oauth(settings, url))
 
 
+def is_authorized(settings: Settings, name: str) -> bool:
+    return _authed_marker(settings, name).exists()
+
+
 def _authed_marker(settings: Settings, name: str) -> Path:
     return oauth_dir(settings) / f"{name}.ok"
 

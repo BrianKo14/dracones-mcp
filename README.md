@@ -393,6 +393,8 @@ It runs once per CLI (Claude Code, Codex) **without** and once **with** the Drac
 
 Both use your existing CLI logins. To change the tool set or which features are off, edit the constants at the top of `scripts/compare/server.py`.
 
+The **Dracones MCP** drawer (bottom left) shows what the MCP exposes, and lets you change the setup for the next runs. You can add, change or remove API keys, turn vendor proxies on or off, sign in to the OAuth vendors (it runs `dracones-mcp auth <name>`, which opens your browser), and install extras (`uv sync --inexact --extra <name>`, which keeps the extras you already have). Changes go to the repo's `.env`, which is gitignored and is the file the arms' MCP loads last. Key values never go back to the page. A variable set in the shell that started the UI overrides `.env`, so the drawer marks it as read-only.
+
 ## Up next
 
 - [ ] Curating the list of sources and guides.

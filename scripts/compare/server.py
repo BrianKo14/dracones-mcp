@@ -14,6 +14,11 @@ same clean environment, and the only difference is whether the Dracones MCP is a
 Each finished tool call gets a one-line label from Haiku (via the claude CLI, batched per
 run, about $0.0002 a batch); `--no-summaries` turns that off.
 
+The MCP drawer can also change the setup for the next runs: API keys, vendor proxies
+(on/off, OAuth sign-in) and optional extras (`uv sync --inexact --extra …`). Keys go to the
+repo's `.env` (gitignored), the file the arms' MCP loads last, and are never sent back to
+the page.
+
 Runs are saved as JSON under `.compare/` (gitignored). Stdlib only.
 """
 
@@ -23,6 +28,7 @@ import argparse
 import errno
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -75,7 +81,7 @@ SUMMARY_SYSTEM = (
 _lock = threading.RLock()
 _runs: dict[str, dict] = {}
 _procs: dict[tuple[str, str], subprocess.Popen] = {}
-_mcp = {"status": None, "probing": False}
+_mcp = {"status": None, "probing": False, "again": False, "jobs": {}}
 _summaries = {"enabled": True, "watch": set(), "busy": set()}  # run ids to scan; id()s of steps in flight
 
 
@@ -332,6 +338,7 @@ def _kill(proc: subprocess.Popen) -> None:
 def start_probe() -> None:
     with _lock:
         if _mcp["probing"]:
+            _mcp["again"] = True  # config changed mid-probe: check again when this one ends
             return
         _mcp["probing"] = True
     threading.Thread(target=_probe, daemon=True).start()
@@ -350,6 +357,127 @@ def _probe() -> None:
                   "tools": [], "toolsets": [], "services": [], "proxies": [], "extras": []}
     with _lock:
         _mcp.update(status=status, probing=False)
+        again, _mcp["again"] = _mcp["again"], False
+    if again:
+        start_probe()
+
+
+# --------------------------------------------------------------------------- MCP setup (drawer)
+
+ENV_FILE = REPO / ".env"
+# Variables the drawer may write. Values are never returned to the page.
+CONFIG_VARS = {"XAI_API_KEY", "SCRAPECREATORS_API_KEY", "EXPECTED_PARROT_API_KEY", "OPENAI_API_KEY",
+               "ANTHROPIC_API_KEY", "PQA_LLM", "OPENALEX_API_KEY", "SEMANTIC_SCHOLAR_API_KEY",
+               "DRACONES_CONTACT_EMAIL", "APIFY_TOKEN"}
+PROXY_NAMES = {"scite", "consensus", "apify", "influencers_club", "playwright", "paper_search", "semantic_scholar"}
+OAUTH_PROXIES = {"scite", "consensus", "influencers_club"}
+EXTRA_NAMES = {"edsl", "paperqa", "whisper"}
+
+
+def write_env(updates: dict[str, str | None]) -> None:
+    """Set (or with None, remove) variables in the repo .env, keeping every other line."""
+    lines = ENV_FILE.read_text().splitlines() if ENV_FILE.exists() else []
+    out, done = [], set()
+    for line in lines:
+        m = re.match(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=", line)
+        if m and m.group(1) in updates:
+            var = m.group(1)
+            if var not in done and updates[var] is not None:
+                out.append(f"{var}={updates[var]}")
+            done.add(var)
+            continue
+        out.append(line)
+    out += [f"{var}={val}" for var, val in updates.items() if var not in done and val is not None]
+    fd = os.open(ENV_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write("\n".join(out) + "\n")
+    os.chmod(ENV_FILE, 0o600)
+
+
+def read_env_var(var: str) -> str:
+    if not ENV_FILE.exists():
+        return ""
+    for line in ENV_FILE.read_text().splitlines():
+        m = re.match(rf"^\s*(?:export\s+)?{var}\s*=\s*(.*)$", line)
+        if m:
+            return m.group(1).strip().strip("'\"")
+    return ""
+
+
+def set_var(var: str, value: str | None) -> str | None:
+    """Returns an error message, or None."""
+    if var not in CONFIG_VARS:
+        return f"{var} can't be set from here"
+    if os.environ.get(var):
+        return f"{var} is set in the shell that started this UI, which overrides .env. Change it there."
+    if value is not None:
+        value = value.strip()
+        if not value or len(value) > 4096 or re.search(r"[\x00-\x1f\x7f]", value):
+            return "empty or invalid value"
+        if var.endswith(("_KEY", "_TOKEN")) and re.search(r"\s", value):
+            return "keys can't contain spaces"
+        if any(c in value for c in "'\"\\"):
+            return "quotes and backslashes aren't supported; edit .env by hand"
+    write_env({var: value})
+    return None
+
+
+def set_proxy(name: str, on: bool) -> str | None:
+    if name not in PROXY_NAMES:
+        return "unknown proxy"
+    if os.environ.get("DRACONES_PROXIES"):
+        return "DRACONES_PROXIES is set in the shell that started this UI, which overrides .env. Change it there."
+    cur = {p.strip() for p in read_env_var("DRACONES_PROXIES").split(",") if p.strip()}
+    if "all" in cur:
+        cur = set(PROXY_NAMES)
+    cur = cur | {name} if on else cur - {name}
+    write_env({"DRACONES_PROXIES": ",".join(sorted(cur))})
+    return None
+
+
+def start_job(key: str, cmd: list[str]) -> str | None:
+    """Run a setup command in the background (OAuth sign-in, extra install); re-probe when it ends."""
+    with _lock:
+        job = _mcp["jobs"].get(key)
+        if job and job["status"] == "running":
+            return "already running"
+        _mcp["jobs"][key] = {"status": "running", "started": time.time(), "log": ""}
+
+    def go():
+        try:
+            proc = subprocess.run(cmd, cwd=REPO, env=clean_env(), capture_output=True, text=True, timeout=30 * 60)
+            ok, log = proc.returncode == 0, (proc.stdout + proc.stderr).strip()
+        except Exception as e:
+            ok, log = False, f"{type(e).__name__}: {e}"
+        with _lock:
+            _mcp["jobs"][key].update(status="done" if ok else "error", log="\n".join(log.splitlines()[-12:]),
+                                     finished=time.time())
+        start_probe()
+
+    threading.Thread(target=go, daemon=True).start()
+    return None
+
+
+def configure(body: dict) -> str | None:
+    kind = body.get("kind")
+    if kind == "env":
+        err = set_var(str(body.get("var")), None if body.get("remove") else str(body.get("value") or ""))
+    elif kind == "proxy":
+        err = set_proxy(str(body.get("name")), bool(body.get("on")))
+    elif kind == "auth":
+        name = str(body.get("name"))
+        err = "not an OAuth proxy" if name not in OAUTH_PROXIES else \
+            start_job(f"auth:{name}", ["uv", "run", "--quiet", "--directory", str(REPO), "dracones-mcp", "auth", name])
+    elif kind == "extra":
+        name = str(body.get("name"))
+        # --inexact keeps the extras that are already installed.
+        err = "unknown extra" if name not in EXTRA_NAMES else \
+            start_job(f"extra:{name}", ["uv", "sync", "--inexact", "--extra", name, "--directory", str(REPO)])
+    else:
+        err = "unknown kind"
+    if err is None and kind in ("env", "proxy"):
+        start_probe()
+    return err
 
 
 # --------------------------------------------------------------------------- step summaries
@@ -543,9 +671,12 @@ class Handler(BaseHTTPRequestHandler):
         self._json({"error": "not found"}, 404)
 
     def do_POST(self):
-        # Only accept same-origin requests: this endpoint launches local processes.
+        # Only accept same-origin requests to our own loopback address: this endpoint launches
+        # local processes and writes keys. The Host check stops DNS rebinding.
+        host = self.headers.get("Host", "")
+        port = self.server.server_port
         origin = self.headers.get("Origin")
-        if origin and origin != f"http://{self.headers.get('Host')}":
+        if host not in (f"127.0.0.1:{port}", f"localhost:{port}") or (origin and origin != f"http://{host}"):
             return self._json({"error": "forbidden"}, HTTPStatus.FORBIDDEN)
         length = int(self.headers.get("Content-Length") or 0)
         try:
@@ -558,6 +689,9 @@ class Handler(BaseHTTPRequestHandler):
             if not prompt or not agents:
                 return self._json({"error": "prompt and at least one agent required"}, 400)
             return self._json(summary(create_run(prompt, agents, body.get("models") or {}, body.get("efforts") or {})))
+        if self.path == "/api/mcp/config":
+            err = configure(body)
+            return self._json({"error": err}, 400) if err else self._json({"ok": True})
         if self.path == "/api/mcp/refresh":
             start_probe()
             return self._json({"ok": True})
