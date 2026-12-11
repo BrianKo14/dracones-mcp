@@ -551,7 +551,7 @@ def register(mcp: FastMCP) -> None:
     @mcp.tool(tags=TAGS)
     async def request_human(
         kind: Annotated[
-            Literal["login_needed", "captcha_or_bot_wall", "forbidden_site", "paywall",
+            Literal["hard_to_access", "login_needed", "captcha_or_bot_wall", "forbidden_site", "paywall",
                     "judgement_call", "physical_action", "other"],
             "Why a human is needed",
         ],

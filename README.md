@@ -90,7 +90,7 @@ Every tool belongs to a toolset. `DRACONES_TOOLSETS=core,aisafety,research,media
 <br/><br/>
 - **`sources_retrieved(limit)`**: the URLs tools opened or returned as results this session, grouped by tool and deduplicated, read from the provenance log. Links that only appear inside a fetched page's text don't count (nobody opened them), and failed calls record nothing. The agent uses it to check its citations before answering.
 <br/><br/>
-- **`request_human(kind, instructions, url?)`**: hands a step to a human (login, CAPTCHA/bot wall, forbidden site, paywall, judgement call, offline action). See *Human handoff* below.
+- **`request_human(kind, instructions, url?)`**: hands a step to a human (hard-to-access source worth fetching by hand, login, CAPTCHA/bot wall, forbidden site, paywall, judgement call, offline action). See *Human handoff* below.
 <br/><br/>
 - **`services(action, tool?, scope?, extra_budget_usd?, user_confirmed?)`**: the session's spend on paid tools (`tools/service_tools.py`).
   - `spend`: estimated spend on paid tools this session, budget, approvals and the last 20 paid calls.
@@ -392,8 +392,6 @@ It runs once per CLI (Claude Code, Codex) **without** and once **with** the Drac
 - **Codex**: empty temp folder, `--ignore-user-config --ignore-rules --ephemeral`, ChatGPT apps/plugins/hooks turned off, live web search, read-only sandbox.
 
 Both use your existing CLI logins. To change the tool set or which features are off, edit the constants at the top of `scripts/compare/server.py`.
-
-The **Dracones MCP** drawer (bottom left) shows what the MCP exposes, and lets you change the setup for the next runs. You can add, change or remove API keys, turn vendor proxies on or off, sign in to the OAuth vendors (it runs `dracones-mcp auth <name>`, which opens your browser), and install extras (`uv sync --inexact --extra <name>`, which keeps the extras you already have). Changes go to the repo's `.env`, which is gitignored and is the file the arms' MCP loads last. Key values never go back to the page. A variable set in the shell that started the UI overrides `.env`, so the drawer marks it as read-only.
 
 ## Up next
 
