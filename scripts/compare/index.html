@@ -210,6 +210,7 @@ details.trace[open] > summary::before { transform: rotate(90deg); }
             <label class="chip"><input type="checkbox" id="useCodex" checked>Codex</label>
             <select class="sel" id="codexModel" title="Codex model"><option value="">model: default</option></select>
             <select class="sel" id="codexEffort" title="Codex reasoning effort"><option value="">effort: default</option></select>
+            <select class="sel" id="codexVerbosity" title="Codex answer length (model_verbosity). Claude has no equivalent setting."><option value="">verbosity: default</option></select>
           </div>
           <span class="spacer"></span>
           <label class="chip" title="Hide which side has the MCP, and shuffle sides"><input type="checkbox" id="blind">Blind</label>
@@ -315,7 +316,8 @@ function render() {
     let arms = ["base", "mcp"];
     if (blind && flip(run.id, agent)) arms = arms.reverse();
     const model = run.models?.[agent] || run.cells[`${agent}:mcp`]?.meta?.model || run.cells[`${agent}:base`]?.meta?.model || "default model";
-    const effort = run.efforts?.[agent] ? `${run.efforts[agent]} effort` : "default effort";
+    let effort = run.efforts?.[agent] ? `${run.efforts[agent]} effort` : "default effort";
+    if (agent === "codex" && run.verbosity) effort += ` · ${run.verbosity} verbosity`;
     html += `<section class="agent"><h3>${AGENT_NAMES[agent]}<small>${esc(model)} · ${esc(effort)}</small></h3><div class="pair">`;
     arms.forEach((arm, i) => { html += card(run, agent, arm, blind ? (i ? "B" : "A") : null, open); });
     html += `</div></section>`;
@@ -331,6 +333,7 @@ function render() {
       $(`#${a}Model`).value = run.models?.[a] || ""; fillEfforts(a);
       $(`#${a}Effort`).value = run.efforts?.[a] || "";
     }
+    if (run.agents.includes("codex")) { fillVerbosity(); $("#codexVerbosity").value = run.verbosity || ""; }
     $("#prompt").focus();
   });
   $("#revealBtn")?.addEventListener("click", () => { state.revealed.add(run.id); render(); });
@@ -566,6 +569,15 @@ function fillEfforts(agent) {
   const def = m?.default_effort ? `effort: default (${m.default_effort})` : "effort: default";
   effSel.innerHTML = opt("", def, levels.includes(want) ? want : "") + levels.map((l) => opt(l, l, want)).join("");
 }
+function fillVerbosity() {
+  const o = state.options?.codex, sel = $("#codexVerbosity"); if (!o) return;
+  const m = o.models.find((x) => x.id === $("#codexModel").value);
+  sel.hidden = m ? !m.verbosity : false;  // models without the setting ignore it
+  const want = sel.value || store.get("codexVerbosity", "");
+  const levels = o.verbosities || [];
+  const def = m?.default_verbosity ? `verbosity: default (${m.default_verbosity})` : "verbosity: default";
+  sel.innerHTML = opt("", def, levels.includes(want) ? want : "") + levels.map((l) => opt(l, l, want)).join("");
+}
 async function loadOptions() {
   try { state.options = await api("/api/options"); }
   catch {
@@ -579,6 +591,9 @@ async function loadOptions() {
     $(`#${agent}Model`).addEventListener("change", (e) => { store.set(agent + "Model", e.target.value); fillEfforts(agent); store.set(agent + "Effort", $(`#${agent}Effort`).value); });
     $(`#${agent}Effort`).addEventListener("change", (e) => store.set(agent + "Effort", e.target.value));
   }
+  fillVerbosity();
+  $("#codexModel").addEventListener("change", fillVerbosity);
+  $("#codexVerbosity").addEventListener("change", (e) => store.set("codexVerbosity", e.target.value));
 }
 
 async function submit() {
@@ -590,7 +605,8 @@ async function submit() {
     const run = await api("/api/runs", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ prompt, agents,
         models: { claude: $("#claudeModel").value, codex: $("#codexModel").value },
-        efforts: { claude: $("#claudeEffort").value, codex: $("#codexEffort").value } }) });
+        efforts: { claude: $("#claudeEffort").value, codex: $("#codexEffort").value },
+        verbosity: $("#codexVerbosity").hidden ? "" : $("#codexVerbosity").value }) });
     $("#prompt").value = ""; autosize();
     await loadHistory();
     openRun(run.id);

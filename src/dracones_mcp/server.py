@@ -33,9 +33,8 @@ How to work:
 3. Paid tools (x_search, social_*, creator_snapshot, survey_*, apify_*) may ask the user
    to approve spending. If a result says HUMAN_ACTION_REQUIRED, ask the user in chat and
    follow how_to_resume. Never approve spending or invent a human's answer yourself.
-4. If a site shows a login, paywall or bot wall, don't try to bypass it. Call request_human.
-5. Simulated survey respondents (survey_simulate) only screen ideas. Label them as simulated.
-6. The registry (find_sources, org_search) covers known sources. It's a starting point, not the
+4. Simulated survey respondents (survey_simulate) only screen ideas. Label them as simulated.
+5. The registry (find_sources, org_search) covers known sources. It's a starting point, not the
    limit: if results are thin or the question is broader, use your own web search or news_search
    too, and say where you looked.
 """

@@ -393,12 +393,12 @@ It runs once per CLI (Claude Code, Codex) **without** and once **with** the Drac
 
 Both use your existing CLI logins. To change the tool set or which features are off, edit the constants at the top of `scripts/compare/server.py`.
 
-## Up next
+## Pending
 
 - [ ] Curating the list of sources and guides.
-- [ ] Shrinking context returned by MCP
 - [ ] Direct more depth reading of top sources?
-- [ ] Research into what kinds of prompts elicit the most useful behavior.
+
+<br />
 
 - [ ] Influencer databases with audience data: Modash and HypeAuditor adapters (sales-gated).
 - [ ] TikTok Creative Center (trends, sounds, top ads): there's no public API, so it relies on Apify actors or the browser.

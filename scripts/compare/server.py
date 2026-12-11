@@ -9,7 +9,9 @@ same clean environment, and the only difference is whether the Dracones MCP is a
   CLAUDE.md or account-synced skills), `--strict-mcp-config`, auto-memory off,
   no session persistence, built-in tools limited to WebSearch + WebFetch.
 - Codex: empty temp cwd, `--ignore-user-config --ignore-rules --ephemeral`, ChatGPT
-  apps/plugins/hooks off, live web search, read-only sandbox.
+  apps/plugins/hooks off, live web search, read-only sandbox. Its answers are short by
+  default (the model's `default_verbosity` is low); the composer's verbosity picker
+  overrides that per run.
 
 Each finished tool call gets a one-line label from Haiku (via the claude CLI, batched per
 run, about $0.0002 a batch); `--no-summaries` turns that off.
@@ -61,6 +63,7 @@ CLAUDE_MODELS = [
 ]
 CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 CODEX_EFFORTS = ["low", "medium", "high", "xhigh", "max"]
+CODEX_VERBOSITIES = ["low", "medium", "high"]  # answer length (`model_verbosity`); GPT models default to low
 CODEX_MODELS_CACHE = Path.home() / ".codex" / "models_cache.json"
 
 AGENTS = ("claude", "codex")
@@ -106,7 +109,7 @@ def claude_cmd(prompt: str, mcp: bool, model: str, effort: str) -> list[str]:
     return cmd
 
 
-def codex_cmd(prompt: str, mcp: bool, model: str, effort: str, cwd: str) -> list[str]:
+def codex_cmd(prompt: str, mcp: bool, model: str, effort: str, verbosity: str, cwd: str) -> list[str]:
     cmd = [
         "codex", "exec", "--json",
         "--ignore-user-config", "--ignore-rules", "--ephemeral", "--skip-git-repo-check",
@@ -124,6 +127,8 @@ def codex_cmd(prompt: str, mcp: bool, model: str, effort: str, cwd: str) -> list
         cmd += ["-m", model]
     if effort:
         cmd += ["-c", f"model_reasoning_effort={json.dumps(effort)}"]
+    if verbosity:
+        cmd += ["-c", f"model_verbosity={json.dumps(verbosity)}"]
     cmd += ["--", prompt]
     return cmd
 
@@ -262,7 +267,7 @@ def run_cell(run: dict, agent: str, arm: str) -> None:
     if agent == "claude":
         cmd = claude_cmd(run["prompt"], arm == "mcp", model, effort)
     else:
-        cmd = codex_cmd(run["prompt"], arm == "mcp", model, effort, workdir)
+        cmd = codex_cmd(run["prompt"], arm == "mcp", model, effort, run.get("verbosity", ""), workdir)
     parse = parse_claude if agent == "claude" else parse_codex
     stderr_tail: list[str] = []
     started = time.time()
@@ -553,7 +558,8 @@ def start_summaries() -> None:
         threading.Thread(target=_summary_worker, daemon=True).start()
 
 
-def create_run(prompt: str, agents: list[str], models: dict[str, str], efforts: dict[str, str]) -> dict:
+def create_run(prompt: str, agents: list[str], models: dict[str, str], efforts: dict[str, str],
+               verbosity: str = "") -> dict:
     run = {
         "id": time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4],
         "created": time.time(),
@@ -561,6 +567,7 @@ def create_run(prompt: str, agents: list[str], models: dict[str, str], efforts: 
         "agents": agents,
         "models": {a: (models.get(a) or "").strip() for a in agents},
         "efforts": {a: (efforts.get(a) or "").strip() for a in agents},
+        "verbosity": verbosity if "codex" in agents and verbosity in CODEX_VERBOSITIES else "",  # Codex only
         "mcp": _mcp["status"],  # what the MCP exposed when this run started
         "cells": {f"{a}:{arm}": {"agent": a, "arm": arm, "status": "queued", "events": [], "answer": "",
                                  "error": "", "meta": {}, "_messages": []}
@@ -612,13 +619,15 @@ def options() -> dict:
             if m.get("visibility") == "list" and m.get("slug"):
                 codex.append({"id": m["slug"], "label": m.get("display_name") or m["slug"],
                               "efforts": [e["effort"] for e in m.get("supported_reasoning_levels", []) if e.get("effort")],
-                              "default_effort": m.get("default_reasoning_level")})
+                              "default_effort": m.get("default_reasoning_level"),
+                              "verbosity": bool(m.get("support_verbosity")),
+                              "default_verbosity": m.get("default_verbosity")})
     except (OSError, json.JSONDecodeError, AttributeError, TypeError):
         pass
     return {
         "claude": {"models": [{"id": i, "label": l, "efforts": CLAUDE_EFFORTS} for i, l in CLAUDE_MODELS],
                    "efforts": CLAUDE_EFFORTS},
-        "codex": {"models": codex, "efforts": CODEX_EFFORTS},
+        "codex": {"models": codex, "efforts": CODEX_EFFORTS, "verbosities": CODEX_VERBOSITIES},
     }
 
 
@@ -688,7 +697,8 @@ class Handler(BaseHTTPRequestHandler):
             agents = [a for a in AGENTS if a in (body.get("agents") or [])]
             if not prompt or not agents:
                 return self._json({"error": "prompt and at least one agent required"}, 400)
-            return self._json(summary(create_run(prompt, agents, body.get("models") or {}, body.get("efforts") or {})))
+            return self._json(summary(create_run(prompt, agents, body.get("models") or {}, body.get("efforts") or {},
+                                                    (body.get("verbosity") or "").strip())))
         if self.path == "/api/mcp/config":
             err = configure(body)
             return self._json({"error": err}, 400) if err else self._json({"ok": True})
