@@ -216,7 +216,32 @@ async def test_spend_guard_fallback_then_approve():
         status = _payload(await call(c, "spend_control", {}))
         assert status["spent_usd_est"] == pytest.approx(0.501)
         urls = _payload(await call(c, "sources_retrieved", {}))
-        assert any(i["url"] == "https://example.com/1" for i in urls["items"])
+        assert "https://example.com/1" in urls["by_tool"]["pricey"]
+        assert "https://example.com/2" not in str(urls)  # the declined call retrieved nothing
+
+
+async def test_sources_retrieved_ignores_links_inside_pages():
+    mcp = FastMCP("t", middleware=[ProvenanceMiddleware()])
+    core_tools.register(mcp)
+
+    @mcp.tool
+    def page(url: str) -> dict:
+        return {"url": url, "content": "See [x](https://linked.example/a) and https://linked.example/b.",
+                "pdf": "https://prov.example/doc.pdf"}
+
+    @mcp.tool
+    def blocked(url: str) -> dict:
+        raise ValueError(f"Blocked by a bot wall at {url}")
+
+    async with Client(mcp) as c:
+        await call(c, "page", {"url": "https://prov.example/page"})
+        await call(c, "page", {"url": "https://prov.example/page"})  # repeat: listed once
+        assert (await call(c, "blocked", {"url": "https://prov.example/walled"})).is_error
+        got = _payload(await call(c, "sources_retrieved", {}))
+    assert [u for u in got["by_tool"]["page"] if "prov.example" in u] == [
+        "https://prov.example/page", "https://prov.example/doc.pdf"]
+    assert "linked.example" not in str(got) and "walled" not in str(got)
+    assert "sources_retrieved" not in got["by_tool"]
 
 
 @pytest.mark.parametrize("mode", ["legacy", "auto"])

@@ -538,10 +538,15 @@ def register(mcp: FastMCP) -> None:
 
     @mcp.tool(tags=TAGS, annotations={"readOnlyHint": True})
     def sources_retrieved(limit: int = 100, ctx: Context | None = None) -> dict[str, Any]:
-        """URLs that tools actually returned in this session (from the provenance log).
-        Use before answering to make sure every source you cite was really retrieved."""
-        items = recent_urls(session_key(ctx), limit)
-        return {"count": len(items), "items": items}
+        """URLs that tools opened or returned as results in this session (from the
+        provenance log), grouped by tool. Links that only appeared inside a page's text
+        are not included: fetch a page before citing it. Use before answering to make
+        sure every source you cite was really retrieved."""
+        by_tool, total = recent_urls(session_key(ctx), limit)
+        out: dict[str, Any] = {"count": sum(len(v) for v in by_tool.values()), "by_tool": by_tool}
+        if total > out["count"]:
+            out["note"] = f"Showing the {out['count']} most recent of {total} URLs; raise limit for more."
+        return out
 
     @mcp.tool(tags=TAGS)
     async def request_human(

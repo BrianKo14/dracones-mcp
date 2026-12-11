@@ -88,7 +88,7 @@ Every tool belongs to a toolset. `DRACONES_TOOLSETS=core,aisafety,research,media
 - **`verify_citation(title | doi, first_author?, year?, claim?, full_text?)`**: resolves a DOI via OpenAlex (Crossref fallback) and checks the title, first author and year against it, or fuzzy-matches the title against OpenAlex candidates, with penalties for an author or year mismatch and for datasets/reviews. Verdicts: `verified`, `likely_match_check_details`, `doi_title_mismatch` (real DOI, different paper, with `title_matches` when the title points elsewhere), `not_found_possibly_fabricated`. Returns compact metadata, never the abstract, to save the agent's context.
   With `claim`, a small model (`DRACONES_CHECKER_MODEL`, default Claude Haiku 5.5) reads the abstract, plus about 3 excerpts of the open-access full text with `full_text=true` (picked by word overlap, reference list dropped). It returns `supports` / `partially` / `contradicts` / `not_addressed` and the sentence that shows it. That sentence is then checked against the text with `verify_quote`'s matcher. If it isn't there, the verdict becomes `uncertain`. Results are cached for 30 days. Checker backend (`DRACONES_CHECKER`): `auto` (default) uses the `claude` CLI on the user's Claude subscription when the server was started by Claude Code (`CLAUDECODE=1`), else the Anthropic API if `ANTHROPIC_API_KEY` is set, else skips the claim check. `claude-cli`, `api`, `off` force one. Measured cost: about 1.3k Haiku tokens per check on an abstract, 2.5k with full text (the CLI adds about 550 of these), and 150–850 characters back to the agent.
 <br/><br/>
-- **`sources_retrieved(limit)`**: every URL that any tool actually returned this session, read from the provenance log. The agent uses it to check its citations before answering.
+- **`sources_retrieved(limit)`**: the URLs tools opened or returned as results this session, grouped by tool and deduplicated, read from the provenance log. Links that only appear inside a fetched page's text don't count (nobody opened them), and failed calls record nothing. The agent uses it to check its citations before answering.
 <br/><br/>
 - **`request_human(kind, instructions, url?)`**: hands a step to a human (login, CAPTCHA/bot wall, forbidden site, paywall, judgement call, offline action). See *Human handoff* below.
 <br/><br/>
@@ -179,7 +179,7 @@ Every tool belongs to a toolset. `DRACONES_TOOLSETS=core,aisafety,research,media
 <br/><br/>
 - **`news_search(query, days, mode, source, sort)`**:
   - **GDELT DOC 2.0** supports full query syntax (`sourcecountry:US`, `domain:`, phrases). `mode="articles"` returns stories. `volume_timeline`/`tone_timeline` return coverage per day, which shows when a story peaked.
-  - GDELT allows about 1 request per 5 s per IP. We throttle to 6 s, and **fall back to Google News RSS** for article searches when GDELT is rate-limited. `source="googlenews"` queries it directly.
+  - GDELT allows about 1 request per 5 s per IP. We throttle to 6 s, and **fall back to Google News RSS** for article searches when GDELT is rate-limited. `source="googlenews"` queries it directly. Google News results have headline, outlet, outlet site and date but **no article link**: its redirect links are long and open a consent page instead of the article, so we drop them. Default `limit` is 10.
 <br/><br/>
 - **`audio_transcribe(url, model_size)`**: only with `--extra whisper`. yt-dlp downloads the audio, then faster-whisper transcribes it locally, for podcasts and videos without captions.
 
@@ -298,7 +298,7 @@ All three paths are covered by tests.
 
 <br/>
 
-Every call (tool, args, duration, error, every URL in the result) is appended to `~/.dracones-mcp/logs/YYYY-MM-DD.jsonl`. Benchmark graders can check that cited sources were really retrieved, and the agent can do the same via `sources_retrieved`.
+Every call (tool, args, duration, error, URLs) is appended to `~/.dracones-mcp/logs/YYYY-MM-DD.jsonl`. `urls` holds what the call opened (URL arguments) or returned as results (fields whose whole value is a URL); `linked_urls` holds links that only appeared inside returned text, such as a page body. Text-only results (markdown hit lists, proxied tools) put every URL in `urls`. Benchmark graders can check that cited sources were really retrieved, and the agent can do the same via `sources_retrieved`.
 
 </details>
 

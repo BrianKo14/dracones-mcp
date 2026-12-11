@@ -12,6 +12,7 @@ import asyncio
 import importlib.util
 import re
 import tempfile
+import time
 from datetime import datetime
 from typing import Annotated, Any, Literal
 from urllib.parse import parse_qs, quote_plus, urlparse
@@ -246,12 +247,13 @@ def register(mcp: FastMCP) -> None:
         ] = "articles",
         source: Literal["gdelt", "googlenews"] = "gdelt",
         sort: Literal["relevance", "date"] = "relevance",
-        limit: int = 25,
+        limit: int = 10,
     ) -> dict[str, Any]:
         """News coverage of a topic or event. GDELT (default) monitors global online
         news and also returns coverage-volume and tone timelines, which help answer
         'how big was this story and when did it peak'. Gives headlines and URLs. Use
-        fetch_page for full text. Google News RSS is a second source focused on recency."""
+        fetch_page for full text. Google News RSS is a second source focused on recency
+        (headlines and outlets only, no article links)."""
         if source == "googlenews":
             return await _google_news(query, days, limit)
 
@@ -327,10 +329,24 @@ async def _google_news(query: str, days: int, limit: int) -> dict[str, Any]:
         cache_ttl=900, service="Google News",
     )
     feed = feedparser.parse(raw)
-    items = [{"title": e.get("title"), "url": e.get("link"), "published": e.get("published"),
-              "source": (e.get("source") or {}).get("title")} for e in feed.entries[:limit]]
-    return {"source": "googlenews", "count": len(items), "articles": items,
-            "note": "Links are Google News redirect URLs; fetch_page follows them."}
+    return {"source": "googlenews", "count": min(limit, len(feed.entries)),
+            "articles": [_google_news_item(e) for e in feed.entries[:limit]],
+            "note": ("Google News gives no direct article links (its redirect links are long and open a "
+                     "consent page, not the article). To read one, find it by headline on the outlet's "
+                     "site or with your web search, then fetch_page it.")}
+
+
+def _google_news_item(e: Any) -> dict[str, Any]:
+    """Headline, outlet and the outlet's site, without the unusable redirect link."""
+    src = e.get("source") or {}
+    outlet = src.get("title")
+    title = e.get("title") or ""
+    if outlet and title.endswith(f" - {outlet}"):  # Google appends " - Outlet" to every headline
+        title = title[: -len(outlet) - 3]
+    site = urlparse(src.get("href") or "").netloc.removeprefix("www.") or None
+    published = e.get("published_parsed")
+    date = time.strftime("%Y-%m-%d %H:%M", published) if published else e.get("published")
+    return {"title": title, "outlet": outlet, "site": site, "date": date}
 
 
 def _strip_gdelt_operators(q: str) -> str:

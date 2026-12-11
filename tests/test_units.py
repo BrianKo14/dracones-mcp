@@ -2,7 +2,7 @@
 
 from dracones_mcp.config import get_settings
 from dracones_mcp.core.output import clip, html_to_markdown, prune
-from dracones_mcp.core.provenance import extract_urls
+from dracones_mcp.core.provenance import extract_urls, retrieved_urls
 from dracones_mcp.tools.core_tools import (
     find_in_text,
     list_guides,
@@ -45,6 +45,35 @@ def test_html_to_markdown_strips_chrome():
 def test_extract_urls_dedup():
     assert extract_urls("see https://a.com/x, and https://a.com/x. also (https://b.org/y)") == [
         "https://a.com/x", "https://b.org/y"]
+
+
+def test_retrieved_urls_skips_links_in_text():
+    class R:
+        structured_content = {"url": "https://a.com/p", "content": "links: https://b.com/1 [c](https://c.com)",
+                              "items": [{"oa_pdf": "https://d.org/x.pdf"}, {"title": "no url"}]}
+        content = []
+
+    assert retrieved_urls({"url": "https://a.com/p", "find": "x"}, R()) == ["https://a.com/p", "https://d.org/x.pdf"]
+
+    class Text:  # plain-text result (e.g. a markdown hit list): every URL counts
+        structured_content = {"result": "# Hits\n- https://e.com/1\n- https://e.com/2"}
+        content = []
+
+    assert retrieved_urls({}, Text()) == ["https://e.com/1", "https://e.com/2"]
+
+
+def test_google_news_item_drops_redirect_link():
+    import feedparser
+
+    from dracones_mcp.tools.media import _google_news_item
+
+    feed = feedparser.parse(
+        '<rss><channel><item><title>Big AI bill advances - GeekWire</title>'
+        '<link>https://news.google.com/rss/articles/CBMiwgFBVV95cUxN?oc=5</link>'
+        '<pubDate>Tue, 08 Dec 2026 12:00:00 GMT</pubDate>'
+        '<source url="https://www.geekwire.com">GeekWire</source></item></channel></rss>')
+    assert _google_news_item(feed.entries[0]) == {
+        "title": "Big AI bill advances", "outlet": "GeekWire", "site": "geekwire.com", "date": "2026-12-08 12:00"}
 
 
 def test_sources_registry_and_guides():
