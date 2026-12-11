@@ -17,6 +17,7 @@ dependencies = [
     "selectolax>=0.3",
     "feedparser>=6.0",
     "pypdf>=5.0",
+    "anthropic>=2.20.0",
 ]
 
 [project.optional-dependencies]

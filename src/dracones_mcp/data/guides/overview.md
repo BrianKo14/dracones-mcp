@@ -17,7 +17,7 @@ Dracones tests many cheap messages on specific US audiences and scales the ones 
 
 General rules
 - **Recency matters.** State the date range you searched. Use `days`, `from_date` and `after` filters.
-- **No fabrication.** Every quote needs `verify_quote`. Every paper must come from a tool result. Call `sources_retrieved` before the final answer to check citations.
+- **No fabrication.** Every quote needs `verify_quote`. Every paper must come from a tool result and pass `verify_citation` (with `claim=` set to what you cite it for). Call `sources_retrieved` before the final answer to check citations.
 - **Audience first.** Name the target audience. Evidence about "Americans" in general may not hold for, e.g., rural evangelicals.
 - **Cost.** Free first (OpenAlex, YouTube, GDELT, forums, RSS), then paid (x_search, social_*, surveys). The spend guard may ask the user.
 - **Walls.** Login, paywall or bot wall: use `request_human`. Never try to get around them.

@@ -56,6 +56,13 @@ class Settings(BaseSettings):
         "gpt-4o-mini,claude-haiku-5-5", alias="DRACONES_EDSL_MODELS"
     )
 
+    # --- Claim checker (verify_citation's `claim`) -----------------------------
+    # auto: the `claude` CLI on the user's subscription when started by Claude Code,
+    # else the Anthropic API if ANTHROPIC_API_KEY is set, else no claim check.
+    checker: str = Field("auto", alias="DRACONES_CHECKER")  # auto | claude-cli | api | off
+    checker_model: str = Field("claude-haiku-5-5", alias="DRACONES_CHECKER_MODEL")
+    anthropic_api_key: str | None = Field(None, alias="ANTHROPIC_API_KEY")
+
     # --- PaperQA2 --------------------------------------------------------------
     paperqa_llm: str | None = Field(None, alias="PQA_LLM")
 

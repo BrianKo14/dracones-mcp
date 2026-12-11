@@ -15,7 +15,8 @@ def isolated_env(request, tmp_path, monkeypatch):
         yield
         return
     for k in ("XAI_API_KEY", "SCRAPECREATORS_API_KEY", "APIFY_TOKEN", "EXPECTED_PARROT_API_KEY",
-              "OPENALEX_API_KEY", "SEMANTIC_SCHOLAR_API_KEY", "DRACONES_PROXIES", "DRACONES_TOOLSETS"):
+              "OPENALEX_API_KEY", "SEMANTIC_SCHOLAR_API_KEY", "DRACONES_PROXIES", "DRACONES_TOOLSETS",
+              "ANTHROPIC_API_KEY", "CLAUDECODE", "DRACONES_CHECKER"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.chdir(tmp_path)  # don't pick up the repo's .env
     monkeypatch.setattr(config, "HOME_DIR", tmp_path)

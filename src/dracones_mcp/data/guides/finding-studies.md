@@ -17,7 +17,7 @@ Steps
 
 4. **Grey literature**: `forum_search(query, site="both")` (LessWrong and necessary to access the EA Forum), `org_search(query)` (inside Rethink Priorities, AI Impacts, GovAI, FLI, CAIS, Epoch, the AI Index and the pollsters) and `find_sources(kind="research")` for the Yale climate-comms program, Truth Initiative and similar. If these come up thin, use your own web search too: the registry is a starting point, not the limit.
 
-5. **Read before judging**: fetch the open-access PDF (`fetch_page(oa_pdf)`) for the methods section. With Scite enabled, use scite_* to see whether later papers support or dispute a claim.
+5. **Read before judging**: fetch the PDF (`fetch_page(oa_pdf)`) for the methods section. With Scite enabled, use scite_* to see whether later papers support or dispute a claim.
 
 6. **Deep synthesis (optional)**: `paper_download` on key papers, then `paperqa_ask` for an answer with page-level citations.
 
@@ -31,5 +31,5 @@ Methods critique checklist
 Output format: for each study give the citation (title, authors, year, venue, DOI/URL from tool results), its key finding with numbers, a methods verdict, and its relevance to Dracones. Add a short "what the evidence says overall" and "gaps".
 
 Standards:
-- For every source cited, state the access level: full text read / abstract only / search snippet / secondhand (seen only as cited inside another work). Link the actual page that was read.
+- For every source cited, state the access level: full text read / abstract only / search snippet / secondhand (seen only as cited inside another work). Link the actual page that was read. Always run `verify_citation(doi, title, first_author, year, claim=<what you cite it for>)` on every paper you cite. Drop or fix anything not `verified`. A `claim_check` of `supports` may be cited as is. `partially` means narrow the claim. `uncertain`, `not_addressed` or `contradicts` mean read the paper (`full_text=true`, or `fetch_page`) before citing it for that claim.
 - Prefer primary, authoritative sources. Use the papers themselves, systematic reviews and official datasets. Avoid SEO content farms and secondhand summaries, even when they rank higher.

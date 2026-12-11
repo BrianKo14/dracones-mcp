@@ -81,3 +81,13 @@ async def test_x_search(monkeypatch):
     monkeypatch.setenv("DRACONES_COST_CONFIRM_USD", "10")
     reset_settings()
     assert "cited_posts" in await _call("x_search", {"request": "Top posts about AI safety legislation in the last week"})
+
+
+async def test_verify_citation_doi_checks():
+    numpy = "10.1038/s41586-020-2649-2"
+    ok = json.loads(await _call("verify_citation", {"doi": numpy, "title": "Array programming with NumPy"}))
+    assert ok["verdict"] == "verified" and "abstract" not in ok["work"]
+    wrong = json.loads(await _call("verify_citation", {"doi": numpy, "title": "Deep Residual Learning for Image Recognition"}))
+    assert wrong["verdict"] == "doi_title_mismatch" and "Residual" in wrong["title_matches"]["title"]
+    fake = json.loads(await _call("verify_citation", {"doi": "10.1126/science.2023.998877"}))
+    assert fake["verdict"] == "not_found_possibly_fabricated"

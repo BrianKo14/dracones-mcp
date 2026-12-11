@@ -258,3 +258,72 @@ async def test_forum_falls_back_to_af_mirror_when_lesswrong_down(monkeypatch):
     with pytest.raises(http.UpstreamError, match="404"):
         await forums.forum_markdown("lesswrong", "/api/post/nope")
 
+
+# ---------------------------------------------------------------- citation / claim checks
+import pytest
+
+from dracones_mcp.core import checker
+from dracones_mcp.tools import core_tools as ct
+
+
+def test_clean_doi_and_compare():
+    assert ct._clean_doi("https://doi.org/10.1038/S41586-020-2649-2.") == "10.1038/s41586-020-2649-2"
+    assert ct._clean_doi("not a doi") is None
+    work = {"title": "Array programming with NumPy", "authors": ["Charles R. Harris", "K. Millman"], "year": 2020}
+    assert ct._compare(work, "Array programming with NumPy", "Harris", 2020)["verdict"] == "verified"
+    assert ct._compare(work, "Deep residual learning for image recognition", None, None)["verdict"] == "doi_title_mismatch"
+    r = ct._compare(work, "Array programming with NumPy", "Smith", 2015)
+    assert r["verdict"] == "likely_match_check_details" and "year" in r["reason"] and "author" in r["reason"]
+    assert "abstract" not in ct._compact({**work, "abstract": "x" * 2000})
+
+
+def test_checker_parse_and_backends(monkeypatch):
+    assert checker.parse_reply('```json\n{"verdict":"Supports","evidence":"x","reason":"y"}\n```')["verdict"] == "supports"
+    with pytest.raises(checker.CheckerError):
+        checker.parse_reply('{"verdict":"maybe"}')
+    from dracones_mcp import config
+    monkeypatch.setattr(checker.shutil, "which", lambda _: "/usr/bin/claude")
+    assert checker.backends() == []  # not under Claude Code, no key
+    monkeypatch.setenv("CLAUDECODE", "1")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+    config.reset_settings()
+    assert checker.backends() == ["claude-cli", "api"]
+    monkeypatch.setenv("DRACONES_CHECKER", "off")
+    config.reset_settings()
+    assert checker.backends() == []
+
+
+def test_select_passages_picks_relevant_and_drops_references():
+    filler = "\n\n".join(f"Unrelated paragraph {i} about weather and soil." for i in range(40))
+    body = (filler + "\n\nExtinction warnings from AI researchers increased support for regulation by 6 points.\n\n"
+            + filler + "\n\nReferences\n\nSmith (2020) extinction warnings regulation support AI researchers.")
+    out = checker.select_passages(body, "AI extinction warnings increase support for regulation", k=1, window=300)
+    assert "6 points" in out and "Smith (2020)" not in out and len(out) <= 300
+
+
+async def test_check_claim_rejects_invented_evidence(monkeypatch):
+    work = {"doi": "https://doi.org/10.1/x", "title": "T",
+            "abstract": "Respondents shown expert warnings were 6 points more likely to support regulation."}
+    monkeypatch.setattr(checker, "backends", lambda: ["api"])
+
+    async def fake_judge(claim, text, source):
+        return {"verdict": "supports", "evidence": "Warnings doubled support among Republicans.",
+                "reason": "r", "checker": "api/m", "tokens": 900}
+    monkeypatch.setattr(checker, "judge", fake_judge)
+    r = await ct._check_claim(work, "Expert warnings raise support for regulation", False)
+    assert r["verdict"] == "uncertain"
+
+    async def honest_judge(claim, text, source):
+        return {"verdict": "supports", "evidence": "Respondents shown expert warnings were 6 points more likely "
+                "to support regulation.", "reason": "r", "checker": "api/m", "tokens": 900}
+    monkeypatch.setattr(checker, "judge", honest_judge)
+    r = await ct._check_claim(work, "Expert warnings boost support for regulation", False)
+    assert r["verdict"] == "supports" and r["read"] == "abstract"
+    r2 = await ct._check_claim(work, "Expert warnings boost support for regulation", False)
+    assert r2.get("cached") is True
+
+
+async def test_check_claim_without_backend(monkeypatch):
+    monkeypatch.setattr(checker, "backends", lambda: [])
+    r = await ct._check_claim({"abstract": "x"}, "claim", False)
+    assert r["verdict"] == "skipped"
