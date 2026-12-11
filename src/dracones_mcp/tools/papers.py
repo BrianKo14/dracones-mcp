@@ -205,29 +205,26 @@ def register(mcp: FastMCP) -> None:
         return out
 
     @mcp.tool(tags=TAGS, annotations=RO)
-    async def paper_get(
+    async def paper(
         paper: Annotated[str, "DOI, doi.org URL, OpenAlex W-id, or arXiv id/URL"],
+        citations: Annotated[
+            Literal["citing", "references"] | None,
+            "Omit for the paper itself. citing = later papers that cite it (follow-ups, replications, "
+            "critiques); references = what it cites (the foundations)",
+        ] = None,
+        sort: Annotated[Literal["citations", "recent"], "Order of the citations list"] = "citations",
+        limit: Annotated[int, "Max papers in the citations list"] = 15,
     ) -> dict[str, Any]:
-        """Full metadata and abstract for one paper, including an open-access PDF link
-        when available (read it with fetch_page)."""
-        return await openalex_get(paper)
-
-    @mcp.tool(tags=TAGS, annotations=RO)
-    async def paper_citations(
-        paper: Annotated[str, "DOI, OpenAlex W-id, or arXiv id"],
-        direction: Annotated[
-            Literal["citing", "references"],
-            "citing = later papers that cite it (follow-ups, replications, critiques); references = what it cites",
-        ] = "citing",
-        sort: Literal["citations", "recent"] = "citations",
-        limit: int = 15,
-    ) -> dict[str, Any]:
-        """Walk the citation graph. 'citing' finds replications, critiques and newer
-        work. 'references' finds the foundations. For whether citing papers support
-        or dispute a claim, use the Scite proxy when it's enabled."""
+        """One paper: full metadata and abstract, with an open-access PDF link when
+        available (read it with fetch_page). With `citations`, walks the citation graph
+        instead: 'citing' finds replications, critiques and newer work, 'references'
+        the foundations. For whether citing papers support or dispute a claim, use
+        the Scite service when it's enabled."""
         base = await openalex_get(paper)
+        if citations is None:
+            return base
         wid = base["id"]
-        flt = f"cites:{wid}" if direction == "citing" else f"cited_by:{wid}"
+        flt = f"cites:{wid}" if citations == "citing" else f"cited_by:{wid}"
         params = _oa_params({
             "filter": flt, "per-page": min(limit, 50), "select": OA_SELECT,
             "sort": "cited_by_count:desc" if sort == "citations" else "publication_date:desc",
@@ -235,4 +232,4 @@ def register(mcp: FastMCP) -> None:
         data = await http.get_json(f"{OPENALEX}/works", params=params, cache_ttl=86400, service="OpenAlex")
         works = [_norm_openalex(w, abstract_chars=400) for w in data.get("results", [])]
         return {"paper": {k: base[k] for k in ("id", "title", "year", "cited_by")},
-                "direction": direction, "total": data.get("meta", {}).get("count"), "works": works}
+                "citations": citations, "total": data.get("meta", {}).get("count"), "works": works}

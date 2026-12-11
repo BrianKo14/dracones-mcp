@@ -18,4 +18,4 @@ Steps
 
 Output: the quote, speaker and role, date, source link with timestamp, verify_quote verdict, a one-line context note, and a recency flag.
 
-Non-YouTube video (TikTok/IG/FB/X): `video_transcript(url)` uses ScrapeCreators (paid). For audio without captions, use `audio_transcribe` if Whisper is installed.
+Non-YouTube video (TikTok/IG/FB/X): `video_transcript(url)` uses ScrapeCreators (paid). Videos without captions and podcasts: `video_transcript` transcribes them locally if Whisper is installed (slow; check names and numbers before quoting).

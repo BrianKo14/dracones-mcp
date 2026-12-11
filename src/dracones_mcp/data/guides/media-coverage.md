@@ -12,7 +12,7 @@ X / Twitter
 - Check the top posts' numbers with `social_fetch("/v1/twitter/tweet", {"url": …})`. Grok's summary is model-written.
 
 TikTok / Instagram / Facebook / Reddit / YouTube
-- `social_endpoints(platform="tiktok", search="search")` lists the endpoints. Then use, for example:
+- `social_fetch(platform="tiktok", search="search")` (no endpoint, free) lists the endpoints. Then use, for example:
   - `social_fetch("/v1/tiktok/search/keyword", {"query": "AI", "date_posted": "this-week", "sort_by": "most-liked"})`
   - `social_fetch("/v1/tiktok/get-trending-feed", {"region": "US"})`
   - `social_fetch("/v2/instagram/reels/search", {"query": "artificial intelligence"})`

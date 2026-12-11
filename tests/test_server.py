@@ -1,6 +1,7 @@
 """In-memory MCP client tests: toolsets, human handoff (all 3 paths), spend guard,
 provenance. No network."""
 
+import importlib.util
 import json
 
 import pytest
@@ -10,7 +11,7 @@ from dracones_mcp.config import get_settings, reset_settings
 from dracones_mcp.core.cost import CostGuardMiddleware, register_cost
 from dracones_mcp.core.provenance import ProvenanceMiddleware
 from dracones_mcp.server import build_server
-from dracones_mcp.tools import core_tools
+from dracones_mcp.tools import core_tools, service_tools
 
 
 def _payload(result):
@@ -27,9 +28,10 @@ async def test_all_toolsets_listed():
         names = {t.name for t in await c.list_tools()}
     for n in ("find_sources", "forum_search", "org_search", "papers_search", "video_transcript", "news_search",
               "x_search", "social_fetch", "social_comments", "creator_snapshot", "survey_simulate",
-              "request_human", "spend_control", "verify_quote", "verify_citation"):
+              "request_human", "services", "verify_quote", "verify_citation", "paper"):
         assert n in names, n
-    assert len(names) <= 30  # keep the default surface small for every LLM
+    for gone in ("spend_control", "social_endpoints", "paper_get", "paper_citations", "audio_transcribe"):
+        assert gone not in names, gone  # merged into services / social_fetch / paper / video_transcript
 
 
 async def test_toolset_filter(monkeypatch):
@@ -157,6 +159,47 @@ async def test_social_fetch_validates_params(monkeypatch):
         assert r.is_error and "Unknown endpoint" in r.content[0].text
 
 
+async def test_social_fetch_browses_catalog_without_key():
+    async with Client(build_server()) as c:  # no SCRAPECREATORS_API_KEY: browsing is free and local
+        plats = _payload(await c.call_tool("social_fetch", {}))
+        assert plats["platforms"]["tiktok"] > 0
+        eps = _payload(await c.call_tool("social_fetch", {"platform": "tiktok", "search": "comments"}))
+        assert eps["count"] > 0 and all("comment" in (e["endpoint"] + e["what"] + e["desc"]).lower()
+                                        for e in eps["endpoints"])
+
+
+async def test_video_transcript_falls_back_to_whisper(monkeypatch):
+    from dracones_mcp.core import http
+    from dracones_mcp.tools import media
+
+    async def no_captions(vid, languages=None):
+        raise http.UpstreamError("No YouTube transcript")
+
+    seen = []
+
+    async def fake_whisper(url, model_size="base"):
+        seen.append((url, model_size))
+        return [{"start": 0.0, "duration": 4.0, "text": "hello there"},
+                {"start": 75.0, "duration": 4.0, "text": "nobody elected the labs"}]
+
+    monkeypatch.setattr(media, "youtube_segments", no_captions)
+    monkeypatch.setattr(media, "whisper_segments", fake_whisper)
+    monkeypatch.setattr(media, "whisper_available", lambda: True)
+    async with Client(build_server()) as c:
+        r = _payload(await c.call_tool("video_transcript", {"url": "https://youtu.be/abcdefghijk",
+                                                            "query": "elected", "whisper_model": "tiny"}))
+        assert r["matches"] >= 1 and "Whisper" in r["note"]
+        assert any("nobody elected" in p["text"] for p in r["passages"])
+        assert all(p["link"].startswith("https://www.youtube.com/watch?v=abcdefghijk&t=") for p in r["passages"])
+        pod = _payload(await c.call_tool("video_transcript", {"url": "https://example.com/ep1.mp3"}))
+        assert "nobody elected" in pod["transcript"] and "link" not in str(pod)
+    assert seen == [("https://www.youtube.com/watch?v=abcdefghijk", "tiny"), ("https://example.com/ep1.mp3", "base")]
+    monkeypatch.setattr(media, "whisper_available", lambda: False)
+    async with Client(build_server()) as c:
+        r = await c.call_tool("video_transcript", {"url": "https://example.com/ep1.mp3"}, raise_on_error=False)
+        assert r.is_error and "--extra whisper" in r.content[0].text
+
+
 # ---------------------------------------------------------------- human handoff
 async def test_request_human_fallback_without_elicitation():
     async with Client(build_server()) as c:
@@ -189,6 +232,7 @@ async def call(c, name, args=None):
 def _paid_server() -> FastMCP:
     mcp = FastMCP("t", middleware=[ProvenanceMiddleware(), CostGuardMiddleware()])
     core_tools.register(mcp)
+    service_tools.register(mcp)
 
     @mcp.tool
     def pricey(x: int = 1) -> str:
@@ -208,12 +252,12 @@ async def test_spend_guard_fallback_then_approve():
         assert _payload(await call(c, "cheap", {})) == "ran"  # below threshold: no prompt
         p = _payload(await call(c, "pricey", {}))
         assert p["status"] == "HUMAN_ACTION_REQUIRED"
-        r = await call(c, "spend_control", {"action": "approve", "tool_name": "pricey"})
+        r = await call(c, "services", {"action": "approve", "tool": "pricey"})
         assert r.is_error  # user_confirmed missing
-        await call(c, "spend_control", {"action": "approve", "tool_name": "pricey", "user_confirmed": True})
+        await call(c, "services", {"action": "approve", "tool": "pricey", "user_confirmed": True})
         assert _payload(await call(c, "pricey", {})) == "ran https://example.com/1"
         assert _payload(await call(c, "pricey", {}))["status"] == "HUMAN_ACTION_REQUIRED"  # 'once' consumed
-        status = _payload(await call(c, "spend_control", {}))
+        status = _payload(await call(c, "services", {"action": "spend"}))
         assert status["spent_usd_est"] == pytest.approx(0.501)
         urls = _payload(await call(c, "sources_retrieved", {}))
         assert "https://example.com/1" in urls["by_tool"]["pricey"]
@@ -275,9 +319,11 @@ async def test_session_budget_triggers_prompt(monkeypatch):
 
 
 # ---------------------------------------------------------------- surveys (EDSL offline "test" model)
-edsl = pytest.importorskip("edsl")
+# A module-level importorskip here would skip every test in this file, so mark only these.
+needs_edsl = pytest.mark.skipif(importlib.util.find_spec("edsl") is None, reason="needs `uv sync --extra edsl`")
 
 
+@needs_edsl
 async def test_survey_simulate_with_test_model():
     q = [{"name": "concern", "text": "After reading: {{ scenario.message }} How concerned are you?",
           "type": "multiple_choice", "options": ["Not at all", "Somewhat", "Very"]}]
@@ -298,6 +344,7 @@ async def test_survey_simulate_with_test_model():
         assert c["variant"] in {"A", "B"} and c["persona"] in {"teacher", "farmer"}
 
 
+@needs_edsl
 async def test_survey_label_with_test_model():
     async with Client(build_server()) as c:
         r = await c.call_tool("survey_label", {"texts": ["love it", "this is fearmongering"],

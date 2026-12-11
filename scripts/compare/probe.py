@@ -42,7 +42,7 @@ SERVICES = [
     ("paperqa", "PaperQA2 LLM", "paid", ["PQA_LLM"], ["paperqa_ask"],
      "The LLM PaperQA2 uses to read PDFs and answer questions about them."),
     ("openalex", "OpenAlex", "optional key", ["OPENALEX_API_KEY"],
-     ["papers_search", "paper_get", "paper_citations", "verify_citation"],
+     ["papers_search", "paper", "verify_citation"],
      "Free catalog of ~250M papers, the main paper source. A key raises rate limits."),
     ("semantic_scholar", "Semantic Scholar", "optional key", ["SEMANTIC_SCHOLAR_API_KEY"], [],
      "Paper ranking and full-text snippet search. A key raises rate limits."),
@@ -51,8 +51,8 @@ SERVICES = [
 ]
 # (name, module, tools, one-line description)
 EXTRAS = [("edsl", "edsl", ["survey_simulate", "survey_label"], "Library behind the simulated surveys."),
-          ("paperqa", "paperqa", ["paperqa_ask"], "PaperQA2: answers questions from PDFs without filling the agent's context."),
-          ("whisper", "faster_whisper", ["audio_transcribe"], "Local speech-to-text for audio and video without captions.")]
+          ("paperqa", "paperqa", ["paperqa_ask", "paper_download"], "PaperQA2: answers questions from PDFs without filling the agent's context."),
+          ("whisper", "faster_whisper", ["video_transcript"], "Local speech-to-text fallback in video_transcript for audio and video without captions.")]
 PROXY_ABOUT = {
     "scite": "Shows which papers support or dispute a claim, using full texts.",
     "consensus": "Paper index built to answer claim-level questions.",

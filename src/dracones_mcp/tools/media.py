@@ -1,5 +1,6 @@
 """`media` toolset: video search and transcripts (for finding quotes), news
-coverage (GDELT, Google News), optional local Whisper transcription.
+coverage (GDELT, Google News). When a video has no captions, video_transcript
+falls back to local Whisper transcription if it's installed (`--extra whisper`).
 
 YouTube transcripts are free (youtube-transcript-api). TikTok, Instagram,
 Facebook, X, Reddit, LinkedIn and Rumble transcripts go through ScrapeCreators
@@ -99,7 +100,8 @@ async def youtube_segments(video_id: str, languages: list[str] | None = None) ->
     except Exception as e:
         raise http.UpstreamError(
             f"No YouTube transcript for {video_id}: {type(e).__name__}: {str(e)[:300]}. "
-            "If captions are disabled, try audio_transcribe (local Whisper, if installed)."
+            "If captions are disabled: with local Whisper installed (`uv sync --extra whisper`), "
+            "video_transcript transcribes the audio instead."
         ) from e
     http.cache.set(key, segs, 7 * 86400)
     return segs
@@ -120,7 +122,7 @@ def _format_segments(segs: list[dict[str, Any]], video_id: str | None, every_s: 
     return "\n".join(out)
 
 
-def _search_windows(segs: list[dict[str, Any]], query: str, video_id: str, window_s: float) -> list[dict[str, Any]]:
+def _search_windows(segs: list[dict[str, Any]], query: str, video_id: str | None, window_s: float) -> list[dict[str, Any]]:
     terms = []
     for phrase, word in re.findall(r'"([^"]+)"|(\S+)', query):
         t = (phrase or word).lower().strip()
@@ -136,11 +138,50 @@ def _search_windows(segs: list[dict[str, Any]], query: str, video_id: str, windo
             start = max(0.0, s["start"] - window_s / 2)
             end = s["start"] + window_s / 2
             text = " ".join(x["text"].replace("\n", " ") for x in segs if start <= x["start"] <= end)
-            hits.append({"at": _ts(s["start"]),
-                         "link": f"https://www.youtube.com/watch?v={video_id}&t={int(s['start'])}s",
-                         "text": text})
+            hit = {"at": _ts(s["start"]), "text": text}
+            if video_id:
+                hit["link"] = f"https://www.youtube.com/watch?v={video_id}&t={int(s['start'])}s"
+            hits.append(hit)
             last_end = end
     return hits
+
+
+WHISPER_MODELS = Literal["tiny", "base", "small", "medium"]
+
+
+def whisper_available() -> bool:
+    return importlib.util.find_spec("faster_whisper") is not None
+
+
+async def whisper_segments(url: str, model_size: str = "base") -> list[dict[str, Any]]:
+    """[{start, duration, text}] from local Whisper (yt-dlp downloads the audio). Slow:
+    about real-time/5 on CPU with 'base'. Cached for 30 days."""
+    key = f"whisper:{model_size}:{url}"
+    hit = http.cache.get(key)
+    if hit is not None:
+        return hit
+
+    def _run() -> list[dict[str, Any]]:
+        import yt_dlp
+        from faster_whisper import WhisperModel
+
+        with tempfile.TemporaryDirectory() as tmp, stdout_to_stderr():
+            opts = {"format": "bestaudio/best", "outtmpl": f"{tmp}/a.%(ext)s", "quiet": True,
+                    "no_warnings": True, "noprogress": True, "logger": _SilentLogger()}
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(url, download=True)
+                path = ydl.prepare_filename(info)
+            model = WhisperModel(model_size, device="auto", compute_type="int8")
+            segments, _ = model.transcribe(path)
+            return [{"start": sg.start, "duration": sg.end - sg.start, "text": sg.text.strip()} for sg in segments]
+
+    try:
+        segs = await asyncio.to_thread(_run)
+    except Exception as e:
+        raise http.UpstreamError(f"Local Whisper transcription failed for {url}: {type(e).__name__}: "
+                                 f"{str(e)[:300]}") from e
+    http.cache.set(key, segs, 30 * 86400)
+    return segs
 
 
 def _transcript_cost(args: dict[str, Any]) -> float:
@@ -186,7 +227,11 @@ def register(mcp: FastMCP) -> None:
 
     @mcp.tool(tags=TAGS, annotations=RO)
     async def video_transcript(
-        url: Annotated[str, "YouTube URL/id, or a TikTok/Instagram/Facebook/X/Reddit/LinkedIn/Rumble URL"],
+        url: Annotated[
+            str,
+            "YouTube URL/id, a TikTok/Instagram/Facebook/X/Reddit/LinkedIn/Rumble URL, or (with local "
+            "Whisper) any audio/video URL yt-dlp can download, e.g. a podcast episode",
+        ],
         query: Annotated[
             str | None,
             "Only return passages around these words (use \"quotes\" for phrases). Best for finding quotes in long videos",
@@ -195,24 +240,50 @@ def register(mcp: FastMCP) -> None:
         languages: list[str] | None = None,
         max_chars: int = 20_000,
         offset: int = 0,
+        whisper_model: Annotated[
+            WHISPER_MODELS, "Only used for the local Whisper fallback (no captions); bigger is slower and better"
+        ] = "base",
     ) -> dict[str, Any]:
         """Transcript of a video with timestamps. With `query`, returns only the
         matching passages, each with a timestamped link (YouTube). Always run
         verify_quote before presenting text as a verbatim quote. YouTube is free.
-        Other platforms use ScrapeCreators (paid)."""
+        Other platforms use ScrapeCreators (paid). When there are no captions, and for
+        podcasts and other audio, it transcribes locally with Whisper if installed
+        (free, but slow: minutes for a long episode)."""
         plat = detect_platform(url) or ("youtube" if youtube_id(url) else None)
+        whisper = whisper_available()
+
+        def render(segs: list[dict[str, Any]], vid: str | None, video: str, note: str | None = None) -> dict[str, Any]:
+            out: dict[str, Any] = {"video": video}
+            if query:
+                hits = _search_windows(segs, query, vid, window_s)
+                out.update(matches=len(hits), passages=hits[:30])
+            else:
+                text = _format_segments(segs, vid)
+                out.update(total_chars=len(text), transcript=clip(text[offset:], max_chars),
+                           has_more=offset + max_chars < len(text))
+            if note:
+                out["note"] = note
+            return out
+
+        async def from_whisper(vid: str | None, video: str) -> dict[str, Any]:
+            segs = await whisper_segments(url if not vid else video, whisper_model)
+            return render(segs, vid, video, note=(
+                "No captions: transcribed locally with Whisper. Machine transcription can mishear names "
+                "and numbers; check against the audio before quoting."))
+
         if plat == "youtube":
             vid = youtube_id(url)
             if not vid:
                 raise ToolError("Couldn't parse the YouTube video id.")
-            segs = await youtube_segments(vid, languages)
-            if query:
-                hits = _search_windows(segs, query, vid, window_s)
-                return {"video": f"https://www.youtube.com/watch?v={vid}", "matches": len(hits),
-                        "passages": hits[:30]}
-            text = _format_segments(segs, vid)
-            return {"video": f"https://www.youtube.com/watch?v={vid}", "total_chars": len(text),
-                    "transcript": clip(text[offset:], max_chars), "has_more": offset + max_chars < len(text)}
+            video = f"https://www.youtube.com/watch?v={vid}"
+            try:
+                segs = await youtube_segments(vid, languages)
+            except http.UpstreamError:
+                if not whisper:
+                    raise
+                return await from_whisper(vid, video)
+            return render(segs, vid, video)
 
         if plat in SC_TRANSCRIPT:
             from dracones_mcp.tools.social import sc_get
@@ -223,16 +294,22 @@ def register(mcp: FastMCP) -> None:
                 text = "\n".join(str(t.get("text", t)) if isinstance(t, dict) else str(t) for t in text)
             text = _strip_vtt(text or "")
             if not text:
+                if whisper:
+                    return await from_whisper(None, url)
                 return {"video": url, "transcript": None,
                         "note": "No captions available. ScrapeCreators can AI-transcribe for extra credits: "
-                                "call social_fetch with the transcript endpoint and use_ai_as_fallback='true'."}
+                                "call social_fetch with the transcript endpoint and use_ai_as_fallback='true'. "
+                                "Or install local Whisper (`uv sync --extra whisper`) for a free fallback."}
             if query:
                 terms = [t.lower() for t in query.replace('"', " ").split() if len(t) > 2]
                 sents = re.split(r"(?<=[.!?])\s+", text)
                 matches = [s for s in sents if any(t in s.lower() for t in terms)]
                 return {"video": url, "matches": len(matches), "passages": matches[:30]}
             return {"video": url, "total_chars": len(text), "transcript": clip(text[offset:], max_chars)}
-        raise ToolError(f"Unsupported platform for transcripts: {url}")
+        if whisper:
+            return await from_whisper(None, url)
+        raise ToolError(f"Unsupported platform for transcripts: {url}. Other audio/video (podcasts…) needs "
+                        "local Whisper: `uv sync --extra whisper`.")
 
     @mcp.tool(tags=TAGS, annotations=RO)
     async def news_search(
@@ -294,32 +371,6 @@ def register(mcp: FastMCP) -> None:
                            "points": [{"date": _gdelt_date(p.get("date")), "value": p.get("value")}
                                       for p in s.get("data") or []]})
         return {"source": "gdelt", "mode": mode, "timeline": series}
-
-    if importlib.util.find_spec("faster_whisper") is not None:
-        @mcp.tool(tags=TAGS, annotations=RO)
-        async def audio_transcribe(
-            url: Annotated[str, "Any URL yt-dlp can download (YouTube, podcasts, many sites)"],
-            model_size: Literal["tiny", "base", "small", "medium"] = "base",
-            max_chars: int = 30_000,
-        ) -> dict[str, Any]:
-            """Transcribe audio locally with Whisper when no captions exist (slow: about
-            real-time/5 on CPU with 'base'). Free and private."""
-            def _run() -> str:
-                import yt_dlp
-                from faster_whisper import WhisperModel
-
-                with tempfile.TemporaryDirectory() as tmp, stdout_to_stderr():
-                    opts = {"format": "bestaudio/best", "outtmpl": f"{tmp}/a.%(ext)s", "quiet": True,
-                            "no_warnings": True, "noprogress": True, "logger": _SilentLogger()}
-                    with yt_dlp.YoutubeDL(opts) as ydl:
-                        info = ydl.extract_info(url, download=True)
-                        path = ydl.prepare_filename(info)
-                    model = WhisperModel(model_size, device="auto", compute_type="int8")
-                    segments, _ = model.transcribe(path)
-                    return "\n".join(f"[{_ts(s.start)}] {s.text.strip()}" for s in segments)
-
-            text = await asyncio.to_thread(_run)
-            return {"url": url, "total_chars": len(text), "transcript": clip(text, max_chars)}
 
 
 async def _google_news(query: str, days: int, limit: int) -> dict[str, Any]:

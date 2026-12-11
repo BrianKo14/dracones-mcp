@@ -13,13 +13,13 @@ Steps
    - Rephrase 2–3 times with the discipline's own words, e.g. "attitude change durability", "decay of treatment effects", "persistence of persuasion".
    - `source="both"` adds Semantic Scholar's ranking and TLDRs.
 
-3. **Expand with citations**: `paper_citations(key_paper, direction="citing")` finds replications and critiques. `direction="references"` finds the foundations.
+3. **Expand with citations**: `paper(key_paper, citations="citing")` finds replications and critiques. `citations="references"` finds the foundations.
 
 4. **Grey literature**: `forum_search(query, site="both")` (LessWrong and necessary to access the EA Forum), `org_search(query)` (inside Rethink Priorities, AI Impacts, GovAI, FLI, CAIS, Epoch, the AI Index and the pollsters) and `find_sources(kind="research")` for the Yale climate-comms program, Truth Initiative and similar. If these come up thin, use your own web search too: the registry is a starting point, not the limit.
 
 5. **Read before judging**: fetch the PDF (`fetch_page(oa_pdf)`) for the methods section. With Scite enabled, use scite_* to see whether later papers support or dispute a claim.
 
-6. **Deep synthesis (optional)**: `paper_download` on key papers, then `paperqa_ask` for an answer with page-level citations.
+6. **Deep synthesis (optional)**: with PaperQA2 installed, `paper_download` on key papers, then `paperqa_ask` for an answer with page-level citations.
 
 Methods critique checklist
 - Design: randomized? What was the control condition? Was it preregistered (see the OSF/AEA registries)?

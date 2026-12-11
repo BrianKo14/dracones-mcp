@@ -28,12 +28,12 @@ It runs locally over stdio. It works with no vendor proxies or paid keys. The fr
 | Influencers.club (proxy) | Database of millions of creators with audience stats (`influencers_club_*`) | none: run `uv run dracones-mcp auth influencers_club` | ~$0.05/call |
 | Scite (proxy) | Tags which papers support or dispute a claim, uses full texts (many paywalled) we wouldn't get (`scite_*`) | none: run `uv run dracones-mcp auth scite` | subscription |
 | Consensus (proxy) | Index of papers built to answer claim-level questions (`consensus_*`) | none: run `uv run dracones-mcp auth consensus` | subscription |
-| OpenAlex | Free catalog of about 250M papers, main data source (`papers_search`, `paper_get`, `paper_citations`, `verify_citation`) | `OPENALEX_API_KEY` (optional) | free |
+| OpenAlex | Free catalog of about 250M papers, main data source (`papers_search`, `paper`, `verify_citation`) | `OPENALEX_API_KEY` (optional) | free |
 | Semantic Scholar | Paper ranking + full-text snipper search (`papers_search(source="semanticscholar")` · `s2_*` | `SEMANTIC_SCHOLAR_API_KEY` (optional, also passed to `s2_*`) | free |
 | Crossref | DOI lookup, `verify_citation` fallback | `DRACONES_CONTACT_EMAIL` (optional, for their polite pool) | free |
 | Claude Haiku (claim checker) | Checks a cited paper supports the claim (`verify_citation(claim=…)`) | none under Claude Code (uses the `claude` CLI on your subscription), else `ANTHROPIC_API_KEY`. `DRACONES_CHECKER`, `DRACONES_CHECKER_MODEL` | free on the subscription, ~$0.0005/check on the API |
 
-Also using: GDELT and Google News RSS (`news_search`), YouTube search and captions (`video_search`, `video_transcript`), the forums, RSS feeds, `org_search`, `fetch_page`, `paper_search_*`, `playwright_*`, and local Whisper (`audio_transcribe`, `--extra whisper`).
+Also using: GDELT and Google News RSS (`news_search`), YouTube search and captions (`video_search`, `video_transcript`), the forums, RSS feeds, `org_search`, `fetch_page`, `paper_search_*`, `playwright_*`, and local Whisper (`--extra whisper`, the no-captions fallback in `video_transcript`).
 
 
 ## Useful installs
@@ -69,10 +69,10 @@ Playbooks are also exposed as MCP prompts (`playbook_finding_quotes`, …). In C
 
 ## Toolsets
 
-Every tool belongs to a toolset. `DRACONES_TOOLSETS=core,aisafety,research,media,social,surveys` (default: all) decides what's exposed. `core` is always on. The default surface is **27 tools**. We should try to keep it small and focused, because many tools make every LLM worse at picking the right one. Run `uv run dracones-mcp list-tools` to see the current set.
+Every tool belongs to a toolset. `DRACONES_TOOLSETS=core,aisafety,research,media,social,surveys` (default: all) decides what's exposed. `core` is always on. The default surface is **23 tools** (plus `survey_label`, `paper_download` and `paperqa_ask` when their extras are installed). We should try to keep it small and focused, because many tools make every LLM worse at picking the right one. Run `uv run dracones-mcp list-tools` to see the current set.
 
 <details>
-<summary><b><code>core</code></b>: knowledge map, verification, human handoff (always on)<br><sub><code>find_sources</code> · <code>get_guide</code> · <code>fetch_page</code> · <code>verify_quote</code> · <code>verify_citation</code> · <code>sources_retrieved</code> · <code>request_human</code> · <code>spend_control</code></sub></summary>
+<summary><b><code>core</code></b>: knowledge map, verification, human handoff (always on)<br><sub><code>find_sources</code> · <code>get_guide</code> · <code>fetch_page</code> · <code>verify_quote</code> · <code>verify_citation</code> · <code>sources_retrieved</code> · <code>request_human</code> · <code>services</code></sub></summary>
 
 <br/>
 
@@ -92,7 +92,9 @@ Every tool belongs to a toolset. `DRACONES_TOOLSETS=core,aisafety,research,media
 <br/><br/>
 - **`request_human(kind, instructions, url?)`**: hands a step to a human (login, CAPTCHA/bot wall, forbidden site, paywall, judgement call, offline action). See *Human handoff* below.
 <br/><br/>
-- **`spend_control(action, tool_name, scope, user_confirmed)`**: shows estimated spend, or records a user's approval in clients without elicitation. It refuses unless `user_confirmed=true`.
+- **`services(action, tool?, scope?, extra_budget_usd?, user_confirmed?)`**: the session's spend on paid tools (`tools/service_tools.py`).
+  - `spend`: estimated spend on paid tools this session, budget, approvals and the last 20 paid calls.
+  - `approve`: records the user's approval of a paid call (`tool`, `scope="once"|"session"`, optional `extra_budget_usd`) in clients without elicitation. It refuses unless `user_confirmed=true`.
 
 </details>
 
@@ -143,7 +145,7 @@ Every tool belongs to a toolset. `DRACONES_TOOLSETS=core,aisafety,research,media
 
 <br/>
 <details>
-<summary><b><code>research</code></b>: scholarly literature in all fields<br><sub><code>papers_search</code> · <code>paper_get</code> · <code>paper_citations</code> · <code>paper_download</code> · <code>paperqa_ask</code> (optional)</sub></summary>
+<summary><b><code>research</code></b>: scholarly literature in all fields<br><sub><code>papers_search</code> · <code>paper</code> · <code>paper_download</code> + <code>paperqa_ask</code> (optional)</sub></summary>
 
 <br/>
 
@@ -152,11 +154,10 @@ Every tool belongs to a toolset. `DRACONES_TOOLSETS=core,aisafety,research,media
   - `source="semanticscholar"|"both"` adds Semantic Scholar (TLDRs, different ranking) and runs in parallel.
   - Each result has title, authors, year, venue, cited_by, DOI, OA PDF link, topic, and an abstract rebuilt from OpenAlex's inverted index.
 <br/><br/>
-- **`paper_get(paper)`**: one work by DOI, OpenAlex id or arXiv id (arXiv ids are mapped to `10.48550/arXiv.*` DOIs).
+- **`paper(paper, citations?, sort, limit)`**: one work by DOI, OpenAlex id or arXiv id (arXiv ids are mapped to `10.48550/arXiv.*` DOIs), with full metadata and abstract.
+  - `citations="citing"|"references"` walks the citation graph instead (OpenAlex `cites:` / `cited_by:` filters). `citing` finds replications and critiques. `references` finds the foundations. `sort` is citations or recent.
 <br/><br/>
-- **`paper_citations(paper, direction, sort)`**: `cites:` / `cited_by:` filters. `citing` finds replications and critiques. `references` finds the foundations.
-<br/><br/>
-- **`paper_download(paper)`**: saves the OA PDF to `~/.dracones-mcp/papers` after checking it really is a PDF. Paywalled papers go to `request_human`.
+- **`paper_download(paper)`**: only with `--extra paperqa`. Saves the OA PDF to `~/.dracones-mcp/papers` (PaperQA's library) after checking it really is a PDF. Paywalled papers go to `request_human`. Without PaperQA, `fetch_page` reads OA PDFs directly.
 <br/><br/>
 - **`paperqa_ask(question)`**: only when `uv sync --extra paperqa` is installed. Runs PaperQA2 `agent_query` over the local PDF library and gives cited answers grounded in full texts. It uses its own LLM via LiteLLM (`PQA_LLM`), so any provider works.
 <br/><br/>
@@ -166,28 +167,27 @@ Every tool belongs to a toolset. `DRACONES_TOOLSETS=core,aisafety,research,media
 
 <br/>
 <details>
-<summary><b><code>media</code></b>: video transcripts and news coverage<br><sub><code>video_search</code> · <code>video_transcript</code> · <code>news_search</code> · <code>audio_transcribe</code> (optional)</sub></summary>
+<summary><b><code>media</code></b>: video transcripts and news coverage<br><sub><code>video_search</code> · <code>video_transcript</code> · <code>news_search</code></sub></summary>
 
 <br/>
 
 - **`video_search(query, sort)`**: YouTube search via yt-dlp (`ytsearch`/`ytsearchdate`, flat extraction, nothing downloaded). Returns id, title, channel, duration and views.
 <br/><br/>
-- **`video_transcript(url, query?, window_s, languages)`**:
+- **`video_transcript(url, query?, window_s, languages, whisper_model)`**:
   - **YouTube**: free, via `youtube-transcript-api`, cached for 7 days. Falls back to any available caption track.
   - With `query` (supports `"exact phrases"`), returns only matching passages, each with a `&t=Ns` deep link. Matching runs over pairs of adjacent caption segments, so phrases split across captions still match.
   - **TikTok/Instagram/Facebook/X/Reddit/LinkedIn/Rumble**: routed to ScrapeCreators transcript endpoints (paid). WEBVTT is stripped to text.
+  - **No captions, podcasts, other audio** (only with `--extra whisper`): yt-dlp downloads the audio and faster-whisper transcribes it locally (`whisper_model`, default `base`). Free but slow, cached for 30 days, and the response notes that it's a machine transcription. Without Whisper, these cases return an error that says how to install it.
 <br/><br/>
 - **`news_search(query, days, mode, source, sort)`**:
   - **GDELT DOC 2.0** supports full query syntax (`sourcecountry:US`, `domain:`, phrases). `mode="articles"` returns stories. `volume_timeline`/`tone_timeline` return coverage per day, which shows when a story peaked.
   - GDELT allows about 1 request per 5 s per IP. We throttle to 6 s, and **fall back to Google News RSS** for article searches when GDELT is rate-limited. `source="googlenews"` queries it directly. Google News results have headline, outlet, outlet site and date but **no article link**: its redirect links are long and open a consent page instead of the article, so we drop them. Default `limit` is 10.
-<br/><br/>
-- **`audio_transcribe(url, model_size)`**: only with `--extra whisper`. yt-dlp downloads the audio, then faster-whisper transcribes it locally, for podcasts and videos without captions.
 
 </details>
 
 <br/>
 <details>
-<summary><b><code>social</code></b>: X, TikTok, Instagram, YouTube, Facebook, Reddit, ad libraries<br><sub><code>x_search</code> · <code>social_endpoints</code> · <code>social_fetch</code> · <code>social_comments</code> · <code>creator_snapshot</code></sub></summary>
+<summary><b><code>social</code></b>: X, TikTok, Instagram, YouTube, Facebook, Reddit, ad libraries<br><sub><code>x_search</code> · <code>social_fetch</code> · <code>social_comments</code> · <code>creator_snapshot</code></sub></summary>
 
 <br/>
 
@@ -196,9 +196,9 @@ Every tool belongs to a toolset. `DRACONES_TOOLSETS=core,aisafety,research,media
   - We return Grok's text as `findings_model_generated` plus the **cited post URLs** (from `url_citation` annotations) and usage counts.
   - Model comes from `XAI_MODEL`. About $0.05–0.15 per call (X Search bills $5 per 1k posts fetched, plus tokens).
 <br/><br/>
-- **`social_endpoints(platform?, search?)`**: a catalog of about 130 ScrapeCreators endpoints (`data/scrapecreators_endpoints.json`, built from their OpenAPI spec; shopping, music, GitHub and similar are left out). It covers profiles, posts, keyword/hashtag search, trending feeds, comments, transcripts, **TikTok audience demographics**, **creator email finder**, and the **Meta / Google / LinkedIn / TikTok / Reddit ad libraries**. We use a catalog plus a generic caller instead of 130 separate tools.
-<br/><br/>
-- **`social_fetch(endpoint, params, raw?)`**: generic caller. It checks the endpoint and the required and known params against the catalog, adds `trim=true` where supported, and strips media/tracking noise from the response (avatars, CDN URLs, bitrates…) while keeping text, counts, ids, links and **cursors** for paging.
+- **`social_fetch(endpoint?, params?, platform?, search?, raw?)`**: one tool for about 130 ScrapeCreators endpoints (`data/scrapecreators_endpoints.json`, built from their OpenAPI spec; shopping, music, GitHub and similar are left out), instead of 130 separate tools. They cover profiles, posts, keyword/hashtag search, trending feeds, comments, transcripts, **TikTok audience demographics**, **creator email finder**, and the **Meta / Google / LinkedIn / TikTok / Reddit ad libraries**.
+  - Without `endpoint` it browses the catalog (free, no key needed): no args lists platforms, `platform=`/`search=` list endpoints with their params (`*` = required).
+  - With `endpoint` + `params` it calls the endpoint. It checks the endpoint and the required and known params against the catalog, adds `trim=true` where supported, and strips media/tracking noise from the response (avatars, CDN URLs, bitrates…) while keeping text, counts, ids, links and **cursors** for paging.
 <br/><br/>
 - **`social_comments(url, max_comments, min_likes)`**: detects the platform (TikTok, Instagram, YouTube, Facebook or Reddit), follows each platform's cursor scheme across pages, and normalizes every comment to `{text, author, likes, replies, date}` sorted by likes. Its output feeds straight into `survey_label`.
 <br/><br/>
@@ -270,7 +270,7 @@ Every tool belongs to a toolset. `DRACONES_TOOLSETS=core,aisafety,research,media
 <br/><br/>
 2. Clients on the 2026-07-28 protocol, which removed server-initiated requests, get an `InputRequiredResult`. The client shows the form and retries the call with the answer attached.
 <br/><br/>
-3. Clients without elicitation get a `HUMAN_ACTION_REQUIRED` payload. It tells the LLM to ask the user in chat and how to resume, e.g. `request_human(..., human_response=…)` or `spend_control(...)`.
+3. Clients without elicitation get a `HUMAN_ACTION_REQUIRED` payload. It tells the LLM to ask the user in chat and how to resume, e.g. `request_human(..., human_response=…)` or `services(action="approve", ...)`.
 
 All three paths are covered by tests.
 
@@ -373,7 +373,7 @@ src/dracones_mcp/
   proxies.py           vendor MCP gateway (OAuth, bearer, stdio), allowlists, `auth` command
   core/                http (retries, throttle, cache, bot walls), human (elicitation), cost (spend guard),
                        provenance (JSONL log), output (clipping, html→md, stdout guard)
-  tools/               core_tools, forums, orgs (org_search adapters), papers, paperqa_tools, media, social, surveys
+  tools/               core_tools, service_tools, forums, orgs (org_search adapters), papers, paperqa_tools, media, social, surveys
   data/                sources.yaml, guides/*.md, scrapecreators_endpoints.json
 tests/                 offline unit + in-memory MCP tests, stdio end-to-end test, live tests (-m live)
 scripts/smoke.py       call one tool per toolset and eyeball the output

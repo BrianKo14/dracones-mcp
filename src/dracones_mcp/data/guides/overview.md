@@ -4,7 +4,7 @@ Dracones tests many cheap messages on specific US audiences and scales the ones 
 
 | Task | Playbook | Main tools |
 |---|---|---|
-| Find relevant studies, judge their methods | `finding-studies` | papers_search, paper_citations, fetch_page, forum_search, org_search, (scite_*, consensus_*, paper_search_*, s2_*, paperqa_ask) |
+| Find relevant studies, judge their methods | `finding-studies` | papers_search, paper, fetch_page, forum_search, org_search, (scite_*, consensus_*, paper_search_*, s2_*, paperqa_ask) |
 | Public opinion: find and read polls | `public-opinion` | org_search(kind="polling"), fetch_page(find=…), forum_search(site="both") |
 | Find quotes (CEOs, officials, experts) | `finding-quotes` | video_search, video_transcript, x_search, fetch_page, verify_quote |
 | Media coverage of events and trends | `media-coverage` | news_search, x_search, social_fetch (TikTok/IG/Reddit search), feeds_recent |
@@ -13,7 +13,7 @@ Dracones tests many cheap messages on specific US audiences and scales the ones 
 | Predict audience reactions | `predicting-reactions` | survey_simulate, social_comments, papers_search |
 | Sentiment / reactions at scale | `sentiment` | social_comments, survey_label |
 | Write survey questions | `survey-writing` | survey_simulate (pre-test), find_sources(kind="polling") |
-| Human handoff | `human-handoff` | request_human, spend_control |
+| Human handoff | `human-handoff` | request_human, services |
 
 General rules
 - **Recency matters.** State the date range you searched. Use `days`, `from_date` and `after` filters.

@@ -1,5 +1,6 @@
-"""`research` add-ons: download open-access PDFs into a local library, and (if
-installed) PaperQA2 for cited, synthesized answers over that library.
+"""`research` add-on, only when PaperQA2 is installed: download open-access PDFs
+into a local library, and ask PaperQA2 for cited, synthesized answers over it.
+Without PaperQA2 neither tool is registered: fetch_page already reads OA PDFs.
 
 PaperQA2 does careful retrieval plus summarization over full texts, not just
 abstracts. It runs its own LLM calls through LiteLLM, so it works with any
@@ -28,6 +29,9 @@ def _safe_name(s: str) -> str:
 
 
 def register(mcp: FastMCP) -> None:
+    if importlib.util.find_spec("paperqa") is None:
+        return
+
     @mcp.tool(tags=TAGS, annotations={"openWorldHint": True})
     async def paper_download(
         paper: Annotated[str, "DOI, OpenAlex W-id, arXiv id, or a direct PDF URL"],
@@ -54,9 +58,6 @@ def register(mcp: FastMCP) -> None:
         path = d / f"{_safe_name(title)}.pdf"
         path.write_bytes(resp.content)
         return {"saved": str(path), "title": title, "source": pdf_url, "bytes": len(resp.content)}
-
-    if importlib.util.find_spec("paperqa") is None:
-        return
 
     @mcp.tool(tags=TAGS, annotations={"openWorldHint": True})
     async def paperqa_ask(

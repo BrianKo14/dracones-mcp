@@ -348,7 +348,7 @@
   url: https://openalex.org
   kind: research
   topics: [papers, all-fields, citations, preprints]
-  access: papers_search, paper_get, paper_citations
+  access: papers_search, paper (citations="citing"|"references")
   notes: Free index of more than 250M works across all fields, including social science and preprints. Default for literature search.
 - id: semantic-scholar
   name: Semantic Scholar

@@ -10,7 +10,7 @@ A local (stdio) MCP server, Python 3.12 + FastMCP 4.2 + uv. The README has the f
 
 - Run: `uv run dracones-mcp` · list tools: `uv run dracones-mcp list-tools` · tests: `uv run pytest` (offline), `uv run pytest -m live`.
 - A/B web UI (Claude Code / Codex, with vs without the MCP, clean env): `uv run python scripts/compare/server.py`. To isolate Claude: `--safe-mode` also drops `--mcp-config` servers, so use `--setting-sources ""` + `--strict-mcp-config` instead. A separate `CLAUDE_CONFIG_DIR` loses the OAuth login. For Codex, `--ignore-user-config` still loads ChatGPT account apps, so also pass `--disable apps`.
-- Toolsets (tags): core, aisafety, research, media, social, surveys. There are 27 tools by default, and we want to keep it at 30 or fewer. Add new capability as endpoints or catalog entries, not new tools, where possible.
+- Toolsets (tags): core, aisafety, research, media, social, surveys. There are 23 tools by default (2026-12-11, after merging spend_control→services, social_endpoints→social_fetch, paper_get+paper_citations→paper, audio_transcribe→video_transcript fallback, and gating paper_download behind the paperqa extra). No hard cap, but prefer new parameters, endpoints or catalog entries over new tools.
 - Vendor proxies (Scite, Consensus, Apify, Influencers.club, Playwright) are off by default (`DRACONES_PROXIES`). The server must keep working without them.
 - Knowledge lives in `src/dracones_mcp/data/` (`sources.yaml`, `guides/*.md`, ScrapeCreators endpoint catalog). Edit these to change agent behavior without code changes.
 

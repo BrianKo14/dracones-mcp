@@ -121,7 +121,7 @@ class CostGuardMiddleware(Middleware):
                 response_model=SpendDecision,
                 fallback_resume=(
                     f"Ask the user whether to spend ~{_usd(est)} on `{name}`. If they approve, call "
-                    f"`spend_control` with action='approve', tool_name='{name}', scope='once' or 'session', "
+                    f"`services` with action='approve', tool='{name}', scope='once' or 'session', "
                     f"user_confirmed=true (and extra_budget_usd if the session budget is exhausted), "
                     f"then call `{name}` again with the same arguments."
                 ),

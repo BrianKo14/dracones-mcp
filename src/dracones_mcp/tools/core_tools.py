@@ -21,7 +21,7 @@ from rapidfuzz import fuzz
 
 from dracones_mcp.config import get_settings
 from dracones_mcp.core import http
-from dracones_mcp.core.cost import register_cost, state_for
+from dracones_mcp.core.cost import register_cost
 from dracones_mcp.core.human import Pending, ask_human
 from dracones_mcp.core.output import clip, html_to_markdown
 from dracones_mcp.core.provenance import recent_urls, session_key
@@ -581,31 +581,5 @@ def register(mcp: FastMCP) -> None:
             return {"status": ans.action, "message": "The human declined or dismissed the request. "
                     "Don't retry the same thing. Adapt the plan or ask the user."}
         return {"status": "answered", "via": ans.via, "response": (ans.content or {}).get("response")}
-
-    @mcp.tool(tags=TAGS)
-    def spend_control(
-        action: Literal["status", "approve"] = "status",
-        tool_name: str | None = None,
-        scope: Literal["once", "session"] = "once",
-        extra_budget_usd: float = 0.0,
-        user_confirmed: Annotated[bool, "Must be true: only approve after the user explicitly agreed"] = False,
-        ctx: Context | None = None,
-    ) -> dict[str, Any]:
-        """See estimated spend on paid tools this session, or record a user's approval
-        (only needed in clients without elicitation, when a paid tool returned
-        HUMAN_ACTION_REQUIRED). Never approve without the user's explicit consent."""
-        st = state_for(session_key(ctx))
-        if action == "approve":
-            if not user_confirmed or not tool_name:
-                raise ToolError("Ask the user first; then call with tool_name and user_confirmed=true.")
-            (st.approved_session if scope == "session" else st.approved_once).add(tool_name)
-            st.extra_budget += max(0.0, extra_budget_usd)
-        return {
-            "spent_usd_est": round(st.spent, 4),
-            "budget_usd": round(st.budget, 2),
-            "approved_for_session": sorted(st.approved_session),
-            "approved_once": sorted(st.approved_once),
-            "recent_calls": st.log[-20:],
-        }
 
 

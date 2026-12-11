@@ -2,8 +2,8 @@
 Facebook, Reddit, Threads, Bluesky, LinkedIn and ad libraries (via ScrapeCreators).
 
 Design: ScrapeCreators has around 130 relevant endpoints. Instead of 130 tools
-(which would swamp any LLM), we expose a catalog (`social_endpoints`) plus one
-generic caller (`social_fetch`) and a few high-value normalized tools
+(which would swamp any LLM), we expose one generic caller (`social_fetch`) that also
+browses the endpoint catalog when called without an endpoint, and a few high-value normalized tools
 (`social_comments`, `creator_snapshot`) that hide per-platform differences.
 """
 
@@ -232,7 +232,8 @@ def _x_cost(args: dict[str, Any]) -> float:
 
 
 register_cost("x_search", _x_cost)
-register_cost("social_fetch", lambda a: SC_USD_PER_CREDIT * (15 if "instagram" in str(a.get("endpoint", "")) else 1))
+register_cost("social_fetch", lambda a: 0.0 if not a.get("endpoint") else
+              SC_USD_PER_CREDIT * (15 if "instagram" in str(a["endpoint"]) else 1))
 register_cost("social_comments", lambda a: SC_USD_PER_CREDIT * 15 * max(1, int(a.get("max_comments", 100)) // 20))
 register_cost("creator_snapshot", SC_USD_PER_CREDIT * 2 * 15)
 
@@ -302,25 +303,14 @@ def register(mcp: FastMCP) -> None:
             "model": data.get("model", s.xai_model),
         }
 
-    @mcp.tool(tags=TAGS, annotations={"readOnlyHint": True})
-    def social_endpoints(
-        platform: Annotated[
-            str | None,
-            "tiktok, instagram, youtube, facebook, twitter, reddit, threads, bluesky, linkedin, truthsocial, "
-            "rumble, telegram, snapchat, google (ads/search), account; omit to list platforms",
-        ] = None,
-        search: Annotated[str | None, "Filter by words in the endpoint name/description, e.g. 'comments', 'ad'"] = None,
-    ) -> dict[str, Any]:
-        """Catalog of social-data endpoints (ScrapeCreators) callable through social_fetch:
-        profiles, posts, search, hashtags, trending feeds, comments, transcripts,
-        audience demographics, creator emails, and ad libraries (Meta, Google,
-        LinkedIn, TikTok, Reddit)."""
+    def _catalog(platform: str | None, search: str | None) -> dict[str, Any]:
         cat = endpoint_catalog()
         if not platform and not search:
             counts: dict[str, int] = {}
             for e in cat:
                 counts[e["platform"]] = counts.get(e["platform"], 0) + 1
-            return {"platforms": counts, "tip": "Call again with platform=... to see endpoints and params."}
+            return {"platforms": counts,
+                    "tip": "Call social_fetch(platform=...) to see that platform's endpoints and params."}
         rows = [e for e in cat if (not platform or e["platform"] == platform.lower())]
         if search:
             words = search.lower().split()
@@ -329,22 +319,39 @@ def register(mcp: FastMCP) -> None:
             {"endpoint": e["path"], "what": e["summary"], "desc": e["desc"],
              "params": [p["name"] + ("*" if p["required"] else "") +
                         (f" ({'/'.join(map(str, p['enum']))})" if p.get("enum") else "") for p in e["params"]]}
-            for e in rows]}
+            for e in rows],
+            "next": "social_fetch(endpoint=..., params={...}); * marks required params."}
 
     @mcp.tool(tags=TAGS, annotations=RO)
     async def social_fetch(
-        endpoint: Annotated[str, "Path from social_endpoints, e.g. '/v1/tiktok/search/keyword'"],
-        params: Annotated[dict[str, Any], "Query params, e.g. {'query': 'AI safety', 'date_posted': 'this-week'}"],
+        endpoint: Annotated[
+            str | None,
+            "Endpoint path, e.g. '/v1/tiktok/search/keyword'. Omit to browse the free catalog instead",
+        ] = None,
+        params: Annotated[dict[str, Any] | None, "Query params, e.g. {'query': 'AI safety', 'date_posted': 'this-week'}"] = None,
+        platform: Annotated[
+            str | None,
+            "Catalog only: tiktok, instagram, youtube, facebook, twitter, reddit, threads, bluesky, linkedin, "
+            "truthsocial, rumble, telegram, snapchat, google (ads/search), account",
+        ] = None,
+        search: Annotated[str | None, "Catalog only: words in the endpoint name/description, e.g. 'comments', 'ad'"] = None,
         max_chars: int = 15_000,
         raw: Annotated[bool, "Return the unfiltered payload (large!)"] = False,
     ) -> Any:
-        """Call any social-data endpoint from social_endpoints (TikTok/IG/YouTube/FB/X/
-        Reddit/Threads/Bluesky/LinkedIn search, posts, profiles, trending, ad libraries…).
-        Media/tracking noise is stripped. Pass the returned cursor back for the next page.
-        Paid: about $0.002–0.03 per call."""
+        """Social data from ScrapeCreators: TikTok/IG/YouTube/FB/X/Reddit/Threads/Bluesky/
+        LinkedIn search, posts, profiles, hashtags, trending feeds, comments, transcripts,
+        audience demographics, creator emails, and ad libraries (Meta, Google, LinkedIn,
+        TikTok, Reddit).
+        - Without `endpoint`: browse the catalog (free). No args lists platforms; then
+          platform=... and/or search=... lists endpoints with their params.
+        - With `endpoint` + `params`: call it (paid, about $0.002–0.03 per call).
+          Media/tracking noise is stripped. Pass the returned cursor back for the next page."""
+        if endpoint is None:
+            return _catalog(platform, search)
+        params = params or {}
         ep = _endpoint(endpoint)
         if ep is None:
-            raise ToolError(f"Unknown endpoint {endpoint!r}. Use social_endpoints to list valid ones.")
+            raise ToolError(f"Unknown endpoint {endpoint!r}. Call social_fetch(platform=...) to list valid ones.")
         missing = [p["name"] for p in ep["params"] if p["required"] and p["name"] not in params]
         if missing:
             raise ToolError(f"Missing required params for {endpoint}: {missing}")
