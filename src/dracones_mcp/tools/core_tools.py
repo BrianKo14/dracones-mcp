@@ -93,10 +93,9 @@ async def fetch_readable(url: str) -> tuple[str, str]:
     host = urlparse(url).netloc.lower()
     m = re.search(r"/posts/([A-Za-z0-9]{17})", url)
     if m and any(h in host for h in ("lesswrong.com", "alignmentforum.org", "effectivealtruism.org")):
-        from dracones_mcp.tools.forums import site_base
+        from dracones_mcp.tools.forums import forum_markdown  # falls back to a mirror if the site is down
 
-        base = site_base(host)
-        text = await http.get_text(f"{base}/api/post/{m.group(1)}", cache_ttl=3600, service=host)
+        text = await forum_markdown(host, f"/api/post/{m.group(1)}", ttl=3600)
         title = text.splitlines()[0].lstrip("# ") if text else ""
         return title, text
 

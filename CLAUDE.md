@@ -26,6 +26,7 @@ Gotchas learned while building:
 - selectolax: use the `lexbor` backend (the `parser`/modest backend import now raises).
 - `org_search` (tools/orgs.py) is driven by `search:` blocks in `sources.yaml`. To add a site, probe which route works (WordPress `/wp-json/wp/v2/search`, Substack `/api/v1/archive?search=`, sitemap, index page) and add the block; `pytest -m live -k org_search` checks each source returns hits.
 - Proxying stdio MCP servers: pass `mode="auto"` to `create_proxy`. The default mirrors the front client's era, so 2026-protocol clients reach handshake-only servers without `initialize` and everything fails. `list-tools` hides this because it doesn't go through a client request, so test proxies over stdio.
+- lesswrong.com sometimes stalls TLS handshakes for hours. alignmentforum.org shares its database and serves every LW post, comment and search result, but its listing views (top/new, tags) are hard-filtered to AF posts (`af:false` in terms is ignored). `forums._with_mirror` falls back on `http.UnreachableError`.
 - paper-search-mcp: `download_with_fallback` uses Sci-Hub by default and `search_papers` defaults to Google Scholar scraping. Keep both out of the allowlist.
 
 Next up (see the README Roadmap): remote HTTP hosting + auth for ChatGPT web, Modash/HypeAuditor, official Meta Ad Library, Congress.gov/Open States, Podscan, benchmark harness over the provenance logs.

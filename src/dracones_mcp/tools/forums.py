@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Any, Literal
 
@@ -32,15 +33,54 @@ SITES: dict[str, str] = {
 }
 
 
-def site_base(site_or_host: str) -> str:
+def site_key(site_or_host: str) -> str:
     s = site_or_host.lower()
     if s in SITES:
-        return SITES[s]
+        return s
     if "alignmentforum" in s:
-        return SITES["alignmentforum"]
+        return "alignmentforum"
     if "effectivealtruism" in s:
-        return SITES["eaforum"]
-    return SITES["lesswrong"]
+        return "eaforum"
+    return "lesswrong"
+
+
+def site_base(site_or_host: str) -> str:
+    return SITES[site_key(site_or_host)]
+
+
+# lesswrong.com and alignmentforum.org are one database behind two front ends. AF's
+# post, comment and search endpoints return every LessWrong item (not only AF posts),
+# so when lesswrong.com is down (it has stalled TLS handshakes for hours) we read
+# through AF. AF's listings (top/new, tags, curated) only show AF posts, so results
+# served that way carry a note saying so.
+_MIRROR = {"lesswrong": "alignmentforum"}
+_DOWN_FOR = 600.0  # after a failure, go straight to the mirror for this long
+_down_until: dict[str, float] = {}
+
+
+async def _with_mirror(site: str, call: Any) -> tuple[Any, bool]:
+    """Run call(site); if the site is unreachable and has a mirror, run call(mirror).
+    Returns (result, served_by_mirror)."""
+    mirror = _MIRROR.get(site)
+    if mirror and _down_until.get(site, 0.0) > time.monotonic():
+        return await call(mirror), True
+    try:
+        return await call(site), False
+    except http.UnreachableError:
+        if not mirror:
+            raise
+        _down_until[site] = time.monotonic() + _DOWN_FOR
+        return await call(mirror), True
+
+
+def _mirror_note(full: bool) -> str:
+    note = ("lesswrong.com was unreachable, so this came from www.alignmentforum.org, "
+            "which shares LessWrong's database. Links point to lesswrong.com for citing; "
+            "the same path on www.alignmentforum.org works too.")
+    if not full:
+        note += (" This listing view only includes Alignment Forum posts, a subset of "
+                 "LessWrong. Use forum_search for broader coverage until lesswrong.com is back.")
+    return note
 
 
 def _absolutize(md: str, base: str) -> str:
@@ -62,19 +102,38 @@ def _post_ref(post: str) -> str:
 
 
 async def forum_markdown(site: str, path: str, params: dict[str, Any] | None = None, ttl: int = 900) -> str:
-    base = site_base(site)
-    text = await http.get_text(f"{base}{path}", params=params, cache_ttl=ttl, service=f"{site} API")
-    return _absolutize(text, base)
+    """GET a markdown API path. `site` may be a site key or a hostname."""
+    site = site_key(site)
+    retries = 1 if site in _MIRROR else 3  # fail over fast when there's somewhere to go
+
+    async def call(s: str) -> str:
+        return await http.get_text(f"{SITES[s]}{path}", params=params, cache_ttl=ttl,
+                                   service=f"{s} API", retries=retries)
+
+    text, mirrored = await _with_mirror(site, call)
+    text = _absolutize(text, SITES[site])
+    if mirrored:
+        full = path.startswith(("/api/post/", "/api/search"))
+        text += f"\n\n---\n_Note: {_mirror_note(full)}_"
+    return text
 
 
 async def forum_graphql(site: str, query: str, ttl: int = 900) -> dict[str, Any]:
-    base = site_base(site)
-    data = await http.request(
-        "POST", f"{base}/graphql", json_body={"query": query}, cache_ttl=ttl, service=f"{site} GraphQL"
-    )
+    """POST a GraphQL query. If it was served by a mirror, the result has `_mirror_note`."""
+    site = site_key(site)
+    retries = 1 if site in _MIRROR else 3
+
+    async def call(s: str) -> Any:
+        return await http.request("POST", f"{SITES[s]}/graphql", json_body={"query": query},
+                                  cache_ttl=ttl, service=f"{s} GraphQL", retries=retries)
+
+    data, mirrored = await _with_mirror(site, call)
     if data.get("errors"):
         raise http.UpstreamError(f"{site} GraphQL error: {data['errors'][0].get('message')}")
-    return data.get("data") or {}
+    out = data.get("data") or {}
+    if mirrored:
+        out["_mirror_note"] = _mirror_note(full=False)
+    return out
 
 
 # ---------------------------------------------------------------- RSS feeds
@@ -206,7 +265,8 @@ def register(mcp: FastMCP) -> None:
         )
         data = await forum_graphql(site, q)
         rows = (data.get("posts") or {}).get("results") or []
-        return {"site": site, "count": len(rows), "posts": [
+        note = {"note": data["_mirror_note"]} if "_mirror_note" in data else {}
+        return {"site": site, **note, "count": len(rows), "posts": [
             {"title": r["title"], "url": r.get("pageUrl"), "karma": r.get("baseScore"),
              "date": (r.get("postedAt") or "")[:10], "comments": r.get("commentCount"),
              "author": (r.get("user") or {}).get("displayName"),

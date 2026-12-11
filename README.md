@@ -131,6 +131,7 @@ Every tool belongs to a toolset. `DRACONES_TOOLSETS=core,aisafety,research,media
 - **`forum_post(post, include_comments, comment_sort, comment_limit)`**: `/api/post/<id>?compact=1` plus `/api/post/<id>/comments?sort=top|new|old`. Accepts a URL, 17-char id or slug. Paged with `offset`.
 <br/><br/>
 - **`forum_list(site, view, after, before, tag, min_karma)`**: `top`/`new` within a date window goes through **ForumMagnum GraphQL** (`posts(input:{terms:{view, after, before, karmaThreshold}})`). `curated` and `tag` go through the markdown API.
+- **LessWrong outages:** lesswrong.com and alignmentforum.org share one database. If lesswrong.com is unreachable (no connection, or 429/5xx after a retry), every forum call and `fetch_page` on a LessWrong post falls back to the same endpoint on alignmentforum.org. For the next 10 minutes, calls go straight there. Posts, comments and search are complete on the mirror. Listings (`forum_list` top/new/tag/curated) only include AF posts, and the response says so. Links stay on lesswrong.com for citing.
 <br/><br/>
 - **`feeds_recent(sources?, days, query?)`**: fetches the RSS feeds in the registry concurrently: AI Safety Newsletter, Transformer, Import AI, Zvi, Power Law, Understanding AI, Hyperdimensional, Obsolete, AI Futures, Epoch, ACX, ControlAI and Techmeme. It filters by date and keywords and sorts newest first.
 <br/><br/>
@@ -377,15 +378,13 @@ scripts/smoke.py       call one tool per toolset and eyeball the output
 scripts/compare/       web UI: ask Claude Code / Codex a question, see answers with vs without the MCP
 ```
 
-## Comparing answers with and without the MCP
+## Answer comparator across models + with vs without the MCP
 
 ```
 uv run python scripts/compare/server.py      # opens http://127.0.0.1:8765
 ```
 
-Type a question, and optionally pick a model and effort for each CLI (the Codex list comes from Codex's own model cache). It runs once per CLI (Claude Code, Codex) **without** and once **with** the Dracones MCP, in parallel. The answers show up side by side, each with a trace of its tool calls, the time it took, tokens used and cost. Each tool call in the trace gets a one-line label written by Claude Haiku 5.5 through the `claude` CLI (batched, about $0.0002 per batch; `--no-summaries` turns it off). Opening an older run fills in its missing labels. Turn on **Blind** to shuffle the two sides and hide their traces, then **Reveal** after you've judged them. Runs are saved to `.compare/*.json` (gitignored).
-
-Both arms run in the same clean environment. The only difference between them is the MCP:
+It runs once per CLI (Claude Code, Codex) **without** and once **with** the Dracones MCP, in parallel, in a clean environment. Showcasts results + follows trace, time, tokens, cost.
 
 - **Claude**: empty temp folder as the working directory, `--setting-sources ""` (no user or project settings, plugins, CLAUDE.md or account-synced skills), `--strict-mcp-config`, auto-memory off, no saved session. Built-in tools are limited to `WebSearch,WebFetch`.
 - **Codex**: empty temp folder, `--ignore-user-config --ignore-rules --ephemeral`, ChatGPT apps/plugins/hooks turned off, live web search, read-only sandbox.

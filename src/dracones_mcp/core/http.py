@@ -60,6 +60,11 @@ class UpstreamError(ToolError):
     pass
 
 
+class UnreachableError(UpstreamError):
+    """The service is down or overloaded (no connection, or 429/5xx after all retries),
+    as opposed to rejecting the request. Callers with a mirror can fall back on this."""
+
+
 def looks_like_bot_wall(text: str) -> bool:
     head = text[:5000]
     return any(m in head for m in _BOT_WALL_MARKERS)
@@ -197,6 +202,8 @@ async def request(
                 f"{service} refused the request ({resp.status_code}). Check the API key/plan. "
                 f"Response: {text[:300]}"
             )
+        if resp.status_code in RETRY_STATUS:
+            raise UnreachableError(f"{service} returned HTTP {resp.status_code}: {text[:500]}")
         if resp.status_code >= 400:
             raise UpstreamError(f"{service} returned HTTP {resp.status_code}: {text[:500]}")
 
@@ -211,7 +218,7 @@ async def request(
             cache.set(key, data, cache_ttl)
         return data
 
-    raise UpstreamError(
+    raise UnreachableError(
         f"{service} unreachable after {retries + 1} attempts: {type(last_exc).__name__}: {last_exc}"
     )
 

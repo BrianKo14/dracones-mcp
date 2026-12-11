@@ -217,3 +217,44 @@ def test_find_in_text_pages_and_linebreaks():
     assert [h["page"] for h in hits] == [2, 3]
     assert hits[0]["match"] == "superhuman\nAI" and text[hits[0]["char_offset"]:].startswith("superhuman")
     assert find_in_text("plain html text without pages", "html")[0]["page"] is None
+
+
+async def test_forum_falls_back_to_af_mirror_when_lesswrong_down(monkeypatch):
+    from dracones_mcp.core import http
+    from dracones_mcp.tools import core_tools, forums
+
+    calls: list[str] = []
+
+    async def fake_get_text(url, **kw):
+        calls.append(url)
+        if "lesswrong.com" in url:
+            raise http.UnreachableError("lesswrong API unreachable after 2 attempts: ConnectTimeout")
+        return "# A post\n\n[author](/users/zvi)"
+
+    monkeypatch.setattr(http, "get_text", fake_get_text)
+    monkeypatch.setattr(forums, "_down_until", {})
+
+    title, text = await core_tools.fetch_readable(
+        "https://www.lesswrong.com/posts/7Skw6caJxPrBDetCC/gpt-6-2-astra-and-sol-the-system-card")
+    assert title == "A post"
+    assert "https://www.lesswrong.com/users/zvi" in text  # links stay citable on LessWrong
+    assert "alignmentforum.org" in calls[-1] and "shares LessWrong's database" in text
+    assert "only includes Alignment Forum posts" not in text  # posts are complete on the mirror
+
+    # Once marked down, the next call goes straight to the mirror.
+    calls.clear()
+    listing = await forums.forum_markdown("lesswrong", "/api/tag/ai-governance")
+    assert calls == ["https://www.alignmentforum.org/api/tag/ai-governance"]
+    assert "only includes Alignment Forum posts" in listing
+
+    # Bad requests (4xx) are not outages: no fallback.
+    async def rejecting(url, **kw):
+        raise http.UpstreamError("lesswrong API returned HTTP 404")
+
+    monkeypatch.setattr(http, "get_text", rejecting)
+    monkeypatch.setattr(forums, "_down_until", {})
+    import pytest
+
+    with pytest.raises(http.UpstreamError, match="404"):
+        await forums.forum_markdown("lesswrong", "/api/post/nope")
+
