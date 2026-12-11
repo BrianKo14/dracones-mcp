@@ -6,6 +6,7 @@ from dracones_mcp.core.provenance import extract_urls
 from dracones_mcp.tools.core_tools import (
     find_in_text,
     list_guides,
+    read_guide,
     load_sources,
     match_quote,
     search_sources,
@@ -56,6 +57,8 @@ def test_sources_registry_and_guides():
     for g in ("overview", "finding-studies", "finding-quotes", "public-opinion", "media-coverage", "influencers",
               "ideation", "predicting-reactions", "sentiment", "survey-writing", "human-handoff"):
         assert g in guides
+    for loose in ("finding studies", "Finding_Studies", " finding-studies.md "):
+        assert read_guide(loose) == read_guide("finding-studies")
 
 
 def test_forum_helpers():

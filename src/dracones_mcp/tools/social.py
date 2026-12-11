@@ -43,7 +43,7 @@ _NOISE_RE = re.compile(
 
 @lru_cache(maxsize=1)
 def endpoint_catalog() -> list[dict[str, Any]]:
-    raw = resources.files("dracones_mcp.data").joinpath("scrapecreators_endpoints.json").read_text("utf-8")
+    raw = (resources.files("dracones_mcp") / "data" / "scrapecreators_endpoints.json").read_text("utf-8")
     return json.loads(raw)
 
 

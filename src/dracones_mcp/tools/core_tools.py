@@ -14,7 +14,7 @@ from urllib.parse import urlparse
 import yaml
 from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, BeforeValidator, Field
 from rapidfuzz import fuzz
 
 from dracones_mcp.core import http
@@ -30,22 +30,36 @@ RO = {"readOnlyHint": True, "openWorldHint": True}
 # ---------------------------------------------------------------- data loading
 @lru_cache(maxsize=1)
 def load_sources() -> list[dict[str, Any]]:
-    text = resources.files("dracones_mcp.data").joinpath("sources.yaml").read_text(encoding="utf-8")
+    text = (resources.files("dracones_mcp") / "data" / "sources.yaml").read_text(encoding="utf-8")
     return yaml.safe_load(text) or []
 
 
 def list_guides() -> dict[str, str]:
     """name -> first heading line."""
     out: dict[str, str] = {}
-    for f in sorted(resources.files("dracones_mcp.data.guides").iterdir(), key=lambda p: p.name):
+    for f in sorted((resources.files("dracones_mcp") / "data" / "guides").iterdir(), key=lambda p: p.name):
         if f.name.endswith(".md"):
             first = f.read_text(encoding="utf-8").splitlines()[0].lstrip("# ").strip()
             out[f.name[:-3]] = first
     return out
 
 
+def normalize_guide_name(name: Any) -> Any:
+    """'Finding studies' / 'finding_studies' / 'finding-studies.md' -> 'finding-studies'."""
+    if not isinstance(name, str):
+        return name
+    name = name.strip().lower().removesuffix(".md")
+    return re.sub(r"[\s_]+", "-", name)
+
+
+# Guide names as an enum, so clients see the valid values in the tool schema.
+# Loose spellings are normalized before the enum check.
+GuideName = Annotated[Literal[tuple(list_guides())], BeforeValidator(normalize_guide_name)]
+
+
 def read_guide(name: str) -> str:
-    f = resources.files("dracones_mcp.data.guides").joinpath(f"{name}.md")
+    name = normalize_guide_name(name)
+    f = resources.files("dracones_mcp") / "data" / "guides" / f"{name}.md"
     if not f.is_file():
         raise ToolError(f"No guide named {name!r}. Available: {', '.join(list_guides())}")
     return f.read_text(encoding="utf-8")
@@ -206,7 +220,7 @@ def register(mcp: FastMCP) -> None:
 
     @mcp.tool(tags=TAGS, annotations={"readOnlyHint": True})
     def get_guide(
-        name: Annotated[str | None, "Guide name; omit to list all guides"] = None,
+        name: Annotated[GuideName | None, "Guide name; omit to list all guides"] = None,
     ) -> str:
         """Dracones playbooks: which tools to chain for each task type (finding studies,
         finding quotes, public opinion/polls, media coverage, influencers, ideation,

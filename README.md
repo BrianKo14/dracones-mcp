@@ -34,6 +34,11 @@ It runs locally over stdio. It works with no vendor proxies or paid keys. The fr
 
 Also using: GDELT and Google News RSS (`news_search`), YouTube search and captions (`video_search`, `video_transcript`), the forums, RSS feeds, `org_search`, `fetch_page`, `paper_search_*`, `playwright_*`, and local Whisper (`audio_transcribe`, `--extra whisper`).
 
+
+## Useful installs
+
+- Recommend installing Whisper to transcribe audio without captions (`uv sync --extra whisper`), the MCP will know to use it.
+
 ---
 
 ## Quick start
@@ -72,7 +77,7 @@ Every tool belongs to a toolset. `DRACONES_TOOLSETS=core,aisafety,research,media
 
 - **`find_sources(topic, kind?)`**: keyword search over a curated registry (`src/dracones_mcp/data/sources.yaml`, about 70 entries; the 17 with a `search:` block are also searchable inside with `org_search`). It covers AI-safety forums and newsletters, orgs, polling (Pew, YouGov, AIPI, Gallup, AP-NORC…), persuasion research, analog campaigns (Yale climate comms, Truth Initiative), legislation (Congress.gov, GovInfo hearings, Open States), incident databases, news, ad libraries, survey panels and methods guides. Each entry says **which tool to use** for it and gives caveats (bias, paywall, advocacy-funded…). Topic tags score above name/notes matches.
 <br/><br/>
-- **`get_guide(name?)`**: playbooks in `data/guides/*.md`, one per Notion task category (`finding-studies`, `public-opinion`, `finding-quotes`, `media-coverage`, `influencers`, `ideation`, `predicting-reactions`, `sentiment`, `survey-writing`) plus `overview` and `human-handoff`. Each gives a tool sequence, quality checklists and pitfalls. Also exposed as resources (`dracones://guides/{name}`) and prompts.
+- **`get_guide(name?)`**: playbooks in `data/guides/*.md`, one per Notion task category (`finding-studies`, `public-opinion`, `finding-quotes`, `media-coverage`, `influencers`, `ideation`, `predicting-reactions`, `sentiment`, `survey-writing`) plus `overview` and `human-handoff`. The names are an enum in the tool schema, and loose spellings (`finding studies`, `Finding_Studies`) are normalized. Each gives a tool sequence, quality checklists and pitfalls. Also exposed as resources (`dracones://guides/{name}`) and prompts.
 <br/><br/>
 - **`fetch_page(url, max_chars, offset, find?)`**: HTML → readable markdown (selectolax + markdownify, with nav/footer/scripts stripped). PDFs → text per page (pypdf, ligatures normalized), with a note that tables may come out scrambled. LessWrong/AF/EA Forum post URLs are routed to the forum's markdown API. Long pages are paged with `offset`.
   - `find="term|synonym"` returns only where the text occurs: PDF page, `char_offset` (then read around it with `offset`) and a snippet. Multi-word terms match across line breaks. Made for 50-page poll toplines and reports.
@@ -369,11 +374,31 @@ src/dracones_mcp/
   data/                sources.yaml, guides/*.md, scrapecreators_endpoints.json
 tests/                 offline unit + in-memory MCP tests, stdio end-to-end test, live tests (-m live)
 scripts/smoke.py       call one tool per toolset and eyeball the output
+scripts/compare/       web UI: ask Claude Code / Codex a question, see answers with vs without the MCP
 ```
+
+## Comparing answers with and without the MCP
+
+```
+uv run python scripts/compare/server.py      # opens http://127.0.0.1:8765
+```
+
+Type a question, and optionally pick a model and effort for each CLI (the Codex list comes from Codex's own model cache). It runs once per CLI (Claude Code, Codex) **without** and once **with** the Dracones MCP, in parallel. The answers show up side by side, each with a trace of its tool calls, the time it took, tokens used and cost. Each tool call in the trace gets a one-line label written by Claude Haiku 5.5 through the `claude` CLI (batched, about $0.0002 per batch; `--no-summaries` turns it off). Opening an older run fills in its missing labels. Turn on **Blind** to shuffle the two sides and hide their traces, then **Reveal** after you've judged them. Runs are saved to `.compare/*.json` (gitignored).
+
+Both arms run in the same clean environment. The only difference between them is the MCP:
+
+- **Claude**: empty temp folder as the working directory, `--setting-sources ""` (no user or project settings, plugins, CLAUDE.md or account-synced skills), `--strict-mcp-config`, auto-memory off, no saved session. Built-in tools are limited to `WebSearch,WebFetch`.
+- **Codex**: empty temp folder, `--ignore-user-config --ignore-rules --ephemeral`, ChatGPT apps/plugins/hooks turned off, live web search, read-only sandbox.
+
+Both use your existing CLI logins. To change the tool set or which features are off, edit the constants at the top of `scripts/compare/server.py`.
 
 ## Up next
 
 - [ ] Curating the list of sources and guides.
+- [ ] Shrinking context returned by MCP
+- [ ] Direct more depth reading of top sources?
+- [ ] Research into what kinds of prompts elicit the most useful behavior.
+
 - [ ] Influencer databases with audience data: Modash and HypeAuditor adapters (sales-gated).
 - [ ] TikTok Creative Center (trends, sounds, top ads): there's no public API, so it relies on Apify actors or the browser.
 - [ ] Official Meta Ad Library API. Reddit API. Congress.gov and Open States APIs (bill status). Podscan (podcast transcript search).

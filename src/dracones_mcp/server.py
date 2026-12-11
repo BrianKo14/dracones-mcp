@@ -81,7 +81,7 @@ def _register_resources_and_prompts(mcp: FastMCP) -> None:
     @mcp.resource("dracones://sources", mime_type="application/yaml", tags={"core"})
     def sources_resource() -> str:
         """Curated map of AI-safety, polling, research, legislation, news and marketing sources."""
-        return resources.files("dracones_mcp.data").joinpath("sources.yaml").read_text("utf-8")
+        return (resources.files("dracones_mcp") / "data" / "sources.yaml").read_text("utf-8")
 
     @mcp.resource("dracones://guides/{name}", mime_type="text/markdown", tags={"core"})
     def guide_resource(name: str) -> str:

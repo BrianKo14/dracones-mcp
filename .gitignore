@@ -6,3 +6,6 @@ __pycache__/
 *.egg-info/
 dist/
 .DS_Store
+
+# MCP A/B compare runs (scripts/compare)
+.compare/
