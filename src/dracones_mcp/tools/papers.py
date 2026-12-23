@@ -249,6 +249,8 @@ def register(mcp: FastMCP) -> None:
                 if key in seen:  # the other index had it: keep one, with this one's TLDR
                     if w.get("tldr"):
                         seen[key].setdefault("tldr", w["tldr"])
+                        if abstracts == "short":  # one summary is enough to choose
+                            seen[key].pop("abstract", None)
                     continue
                 seen[key] = search_row(w, abstracts)
                 rows.append(seen[key])

@@ -263,7 +263,7 @@ async def test_verify_quote_checks_claims():
                            speaker="Jane Doe")
         nothing = await c.call_tool("verify_quote", {"text": SRC}, raise_on_error=False)
     assert wrong["claim_check"]["verdict"] == "number_not_in_source"
-    assert wrong["claim_check"]["numbers_not_in_source"] == ["64"]
+    assert wrong["claim_check"]["numbers_not_in_source"] == ["64%"]
     assert right["claim_check"]["verdict"] == "read_the_passages" and "61%" in right["claim_check"]["passages"][0]["text"]
     assert right["date_check"]["verdict"] == "date_in_source" and right["attribution"]["verdict"] == "named_in_source"
     assert nothing.is_error
@@ -297,3 +297,120 @@ def test_recency():
     assert recency.weight("2019") == pytest.approx(0.55)
     assert recency.weight_modified(today.isoformat()) == recency.weight(None) < 1.0
     assert "years old" in recency.age_note("2023-05-01") and recency.age_note(today.isoformat()) is None
+
+
+# ---------------------------------------------------------------- what the first round of checks missed
+SOURCE = ("Net favorability was -12 points in the poll of 1.2 million adults. Two-thirds of Republicans agree, and 6 in 10 "
+          "women are worried. Support rose from 38% to 52%. The margin of error is 3.1 points. Only 5% strongly oppose it. "
+          "They do not believe the hype. Jane Doe, the center's director, said so on October 8, 2025.")
+
+
+@pytest.mark.parametrize("quote,verdict", [
+    ("Net favorability was 12 points", "altered"),  # the sign
+    ("Net favorability was -12 points", "exact"),
+    ("They don't believe the hype", "near_verbatim"),  # a contraction isn't a changed negation
+    ("They do believe the hype", "altered"),
+    ("Two-thirds of Democrats agree", "altered"),  # another group
+    ("Only 5% somewhat oppose it", "altered"),  # another degree
+])
+def test_quotes_with_a_swapped_sign_group_or_degree(quote, verdict):
+    assert quotes.match_quote(quote, SOURCE)["verdict"] == verdict
+
+
+def test_numbers_are_compared_with_their_unit_and_scale():
+    def check(claim):
+        return {k: v for k, v in quotes.check_numbers(claim, SOURCE).items() if v}
+
+    assert check("1,200,000 adults") == {"found": ["1,200,000"]}
+    assert check("$5 billion") == {"missing": ["5 billion"]}  # "5%" is another number
+    assert check("a margin of 3 points") == {"rounded": {"3": "3.1"}}
+    assert "66%" in check("66% of Republicans")["restated"] and "60%" in check("60% of women")["restated"]
+    assert check("up 14 points, from 38% to 52%")["calculated"] == {"14": "52% - 38%"}
+    assert check("57% agree") == {"missing": ["57%"]}
+    assert check("favorability of 12")["check_sign"] == {"12": "-12"}
+
+
+def test_names_and_dates_must_really_match():
+    assert quotes.check_speaker("Dr. Jane Doe", SOURCE, None)["verdict"] == "named_in_source"
+    assert quotes.check_speaker("John Doe", SOURCE, None)["verdict"] == "different_person_in_source"
+    assert quotes.check_speaker("Pew Research Center", SOURCE, None)["verdict"] == "not_named_in_source"
+    assert quotes.check_date("October 8, 2025", SOURCE, None)["verdict"] == "date_in_source"
+    assert quotes.check_date("October 8, 2026", SOURCE, None)["verdict"] == "different_year_in_source"
+    assert quotes.check_date("December 8", "Support declined 8 points.", None)["verdict"] == "date_not_in_source"
+
+
+def test_a_question_beside_its_answers_keeps_the_first_answer():
+    page = [(40, 100, "PTYIMPORT. How important is politics to"), (370, 100, "Very important"), (560, 100, "34%"),
+            (40, 112, "your personal identity?"), (370, 112, "Somewhat important"), (560, 112, "31"),
+            (370, 124, "Not important"), (560, 124, "35"),
+            (40, 160, "SEEKNEWS. Which one describes how you get"), (370, 160, "I seek out news"), (560, 160, "59%"),
+            (40, 172, "your news?"), (370, 172, "News comes to me"), (560, 172, "41")]
+    a, b = pdf.extract_tables(make_pdf([page]), [1])
+    assert a["rows"] == [["Very important", "34%"], ["Somewhat important", "31"], ["Not important", "35"]]
+    assert a["title"].endswith("your personal identity?")
+    assert b["rows"] == [["I seek out news", "59%"], ["News comes to me", "41"]]
+
+
+POLL_PAGE = """<html><head><title>Most oppose the plan | Site</title></head><body><main><p>In all 61% oppose, 20% support
+and 19% aren't sure. <a href="/method">Method</a></p><img src="/img/1-overall.png" width="640" height="400">
+<a href="/charts/age-chart_1/"><img src="/img/age-chart_1.png" alt="By age" width="640" height="400"></a>
+<img src="/img/gettyimages-1.jpg" alt="Most oppose the plan" width="900" height="500">
+<div class="list-item"><div><img src="/img/other.png" alt="Latest poll of voters" width="400" height="200"></div>
+<a href="/other-story">Latest poll</a></div></main></body></html>"""
+
+
+def test_undescribed_charts_are_flagged_and_teasers_are_not():
+    doc = read_html(POLL_PAGE, "https://p.example/a")
+    charts = [v["url"] for v in doc["visuals"] if v["kind"] == "chart"]
+    assert charts == ["https://p.example/img/1-overall.png", "https://p.example/img/age-chart_1.png"]
+    assert "(https://p.example/method)" in doc["text"]  # relative links are useless out of the page
+
+
+def _png() -> bytes:
+    import io
+
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGBA", (2400, 1200), (0, 0, 0, 0)).save(buf, "PNG")
+    return buf.getvalue()
+
+
+async def test_chart_images_and_pdf_pages_come_back_as_pictures():
+    data = make_pdf([crosstab_page(), [(50, 80, "Figure 1")]])
+    with respx.mock(assert_all_called=False) as m:
+        m.get("https://p.example/c.png").mock(return_value=httpx.Response(
+            200, content=_png(), headers={"content-type": "image/png"}))
+        m.get("https://p.example/t.pdf").mock(return_value=httpx.Response(
+            200, content=data, headers={"content-type": "application/pdf"}))
+        async with Client(build_server()) as c:
+            img = await c.call_tool("fetch_page", {"url": "https://p.example/c.png"})
+            page = await c.call_tool("fetch_page", {"url": "https://p.example/t.pdf", "look": True, "pages": "2"})
+            quote = await c.call_tool("verify_quote", {"url": "https://p.example/c.png", "quote": "x y z"}, raise_on_error=False)
+    assert [b.type for b in img.content] == ["text", "image"] and [b.type for b in page.content] == ["text", "image"]
+    assert page.structured_content["showing_pages"] == "2"
+    assert quote.is_error and "image" in quote.content[0].text
+
+
+async def test_silent_walls_and_empty_pages_are_errors():
+    with respx.mock() as m:
+        m.get("https://waf.example/p").mock(return_value=httpx.Response(202, headers={"x-amzn-waf-action": "challenge"}))
+        m.get("https://empty.example/p").mock(return_value=httpx.Response(200, content=b""))
+        with pytest.raises(http.BlockedError):
+            await read_document("https://waf.example/p")
+        with pytest.raises(http.UpstreamError, match="empty page"):
+            await read_document("https://empty.example/p")
+
+
+def test_refused_documents_are_reported_as_tried_and_searches_get_a_nudge():
+    page = {"primary_documents": [{"url": "https://x.example/t.pdf", "what": "topline", "weight": 5}]}
+    coverage.record("s", "fetch_page", {"url": "https://x.example/a"}, page, False)
+    assert coverage.reminder("s")["unread_primary_documents"]
+    coverage.record("s", "fetch_page", {"url": "https://x.example/t.pdf"}, None, True)
+    assert "unread_primary_documents" not in coverage.reminder("s")  # no point in repeating it
+    assert "couldn't be opened" in coverage.unread_documents("s")[0]["tried"]
+    for q in ("AI poll", "voters AI survey"):
+        coverage.record("s", "org_search", {"query": q}, {"count": 1}, False)
+    assert "party and ideology" in coverage.reminder("s")["coverage_tip"]
+    coverage.set_topics("s", ["party differences"])
+    assert "coverage_tip" not in coverage.reminder("s")

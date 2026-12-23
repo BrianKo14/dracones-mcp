@@ -18,6 +18,7 @@ from dracones_mcp.config import ALL_TOOLSETS, Settings, get_settings
 from dracones_mcp.core.cost import CostGuardMiddleware
 from dracones_mcp.core.provenance import ProvenanceMiddleware
 
+# Claude Code cuts a server's instructions at about 4,096 characters (measured 2026-12-23).
 INSTRUCTIONS = """\
 Dracones MCP: research, social-listening, influencer and survey tools for an AI-safety
 communications lab that tests messages on US audiences and scales the ones that work.
@@ -33,8 +34,9 @@ How to work:
    For LessWrong and the EA Forum (a separate site) use forum_search(site="both").
 4. Go to the primary document. When a page lists primary_documents (toplines, crosstabs, full
    report), open them with fetch_page before citing its numbers; tables=true gives PDF tables as
-   clean rows. An article about a poll isn't the poll. If a number sits in a chart that the text
-   doesn't show, open the chart's link; never estimate it.
+   clean rows. An article about a poll isn't the poll. If a number sits in a chart the text doesn't
+   show, fetch_page the chart's url (or a PDF page with look=true) to see it as a picture. Use only
+   numbers printed on it, never an estimate.
 5. Check before you write: verify_quote for quotes and for key numbers, dates and who said what
    (claim=, date=, speaker=), verify_citation for papers. Copy the returned matched_text.
    sources_retrieved lists the URLs tools opened or returned (not links seen inside pages).

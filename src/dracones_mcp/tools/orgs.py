@@ -124,12 +124,23 @@ def slug_text(url: str) -> str:
     return re.sub(r"[-_]+", " ", last).strip()
 
 
+_MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split()
+_MONTH_NAME = (r"(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|"
+               r"oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)")
+
+
 def date_from_url(url: str) -> str | None:
-    m = re.search(r"/(20\d\d)/(\d\d)/(\d\d)/", url) or re.search(r"/(20\d\d)/(\d\d)/", url)
+    """/2026/10/08/, /2023/5/10/, /2026/10/, or a slug that says it: "…-december-4-7-2026", "…-nov-2026"."""
+    m = re.search(r"/(20\d\d)/(\d{1,2})(?:/(\d{1,2}))?/", url)
+    if m and 1 <= int(m[2]) <= 12:
+        day = f"-{int(m[3]):02d}" if m[3] and 1 <= int(m[3]) <= 31 else ""
+        return f"{m[1]}-{int(m[2]):02d}{day}"
+    slug = re.sub(r"[-_/.]+", " ", urlparse(url).path.lower())
+    m = re.search(rf"\b{_MONTH_NAME}(?: (\d{{1,2}}))?(?: {_MONTH_NAME})?(?: (\d{{1,2}}))? (20\d\d)\b", slug)
     if not m:
         return None
-    parts = m.groups()
-    return "-".join(parts) if len(parts) == 3 else f"{parts[0]}-{parts[1]}"
+    last, day = m[3] or m[1], m[4] or m[2]  # "nov 28 dec 1 2026": the day fieldwork ended
+    return f"{m[5]}-{_MONTHS.index(last[:3]) + 1:02d}" + (f"-{int(day):02d}" if day and 1 <= int(day) <= 31 else "")
 
 
 def _domain(url: str) -> str:
@@ -270,12 +281,13 @@ async def search_wordpress(cfg: dict[str, Any], query: str, qtok: list[str], lim
                                service=f"{_domain(base)} WordPress search", retries=1)
     items = []
     for d in data if isinstance(data, list) else []:
-        url = d.get("url") or ""
+        url = rewrite_host(d.get("url") or "", cfg.get("host_rewrite"))
         title = html.unescape(d.get("title") or "")
         if title.strip().lower() in _GENERIC_TITLES:  # Pew's report sub-pages
             title = f"{slug_text(url)} ({title})"
         items.append({"title": title, "url": url, "date": date_from_url(url), "type": d.get("subtype"),
-                      "_self": ((d.get("_links") or {}).get("self") or [{}])[0].get("href") or ""})
+                      "_self": rewrite_host(((d.get("_links") or {}).get("self") or [{}])[0].get("href") or "",
+                                            cfg.get("host_rewrite"))})
     await _add_wordpress_dates(items, _domain(base))
     # WordPress already matched the query (in the body too). Pew's ranking is noise, so
     # 'strict' sites keep only title/slug matches.
@@ -457,14 +469,36 @@ def web_search_domains(entry: dict[str, Any]) -> list[str]:
     return doms[:3]
 
 
+def loosen(qtok: list[str]) -> str | None:
+    """A wider query for a site with no match: these sites search titles, and a poll release
+    about AI regulation is often just called "…on AI". Only for AI questions, our subject."""
+    about_ai = any(t == "ai" or t.startswith("superintelligen") for t in qtok)
+    return "artificial intelligence" if about_ai and qtok != ["ai"] else None
+
+
 async def _search_one(entry: dict[str, Any], query: str, qtok: list[str], limit: int,
                       since: str | None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    started = asyncio.get_running_loop().time()
+    rows, status = await _search_with(entry, query, qtok, limit, since, time_limit(entry))
+    wider = loosen(qtok)
+    left = time_limit(entry) - (asyncio.get_running_loop().time() - started)
+    if rows or not wider or left < 1 or not status["methods"] or "timed_out" in status or "errors" in status:
+        return rows, status
+    rows, again = await _search_with(entry, wider, tokens(wider), min(limit, 3), since, left)
+    for r in rows:
+        r.update(_match=0.0, score=round(r["score"] * 0.5, 3), loose_match=True)
+    if rows:
+        status["related"] = len(rows)
+    return rows, status
+
+
+async def _search_with(entry: dict[str, Any], query: str, qtok: list[str], limit: int, since: str | None,
+                       allowed: float) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     specs = [s for s in search_specs(entry) if s.get("method") in ADAPTERS]
     status: dict[str, Any] = {"methods": [s["method"] for s in specs]}
     if not specs:
         status["note"] = "no search route for this site; use the web-search hints"
         return [], status
-    allowed = time_limit(entry)
     results = await _within(allowed, [asyncio.ensure_future(ADAPTERS[s["method"]](s, query, qtok, limit))
                                       for s in specs])
     items: dict[str, dict[str, Any]] = {}
@@ -529,10 +563,10 @@ def register(mcp: FastMCP) -> None:
         since: Annotated[str | None, "YYYY-MM-DD. Drop dated results older than this (undated ones are kept)"] = None,
         limit: Annotated[int, "Max results overall (and per source)"] = 20,
     ) -> dict[str, Any]:
-        """Search inside about 30 known AI-safety orgs and pollsters. Pollsters: Pew, Gallup, YouGov,
+        """Search inside about 35 known AI-safety orgs and pollsters. Pollsters: Pew, Gallup, YouGov,
         AP-NORC, Ipsos (incl. ABC/Post and Reuters), Quinnipiac, Marist, Morning Consult, Echelon,
-        Navigator, Emerson, Siena, Marquette, Harris, KFF, Data for Progress, AI Policy Institute,
-        Searchlight and Epoch. Orgs: FLI (open letters, AI Safety Index), CAIS, ControlAI, PauseAI,
+        Navigator, Emerson, Siena, Marquette, Harris, KFF, PRRI, Cygnal, Public First, More in
+        Common, Data for Progress, AI Policy Institute, Searchlight and Epoch. Orgs: FLI (open letters, AI Safety Index), CAIS, ControlAI, PauseAI,
         Rethink Priorities, AI Impacts, GovAI, Stanford AI Index.
         THIS IS NOT A WEB SEARCH: it can't see other sites, so also run your own web search (see
         `run_these_too`). Answers within 15 s; slow sites are listed under `unfinished`. Newer
@@ -586,9 +620,14 @@ def register(mcp: FastMCP) -> None:
                 "forums": f"forum_search(query='{query}', site='both')",
             },
             "sources_with_hits": with_hits,
-            "sources_without_hits": [i for i, st in per_source.items() if st.get("count") == 0
+            "sources_without_hits": [i for i, st in per_source.items() if st.get("count") == 0 and not st.get("related")
                                      and i not in unfinished and i not in failed],
         }
+        if related := [i for i, st in per_source.items() if st.get("related")]:
+            out["only_related_hits"] = related
+            out["related_note"] = ("Nothing there matched your words, so their results are on AI in general "
+                                   "(`loose_match`). A release often covers a topic its title doesn't name: open the ones "
+                                   "with a full topline.")
         if unfinished:
             out["unfinished"] = {i: per_source[i]["timed_out"] for i in unfinished}
             out["unfinished_tip"] = f"Results are partial. Call again in ~20 s with sources={unfinished} to get the rest."

@@ -23,8 +23,8 @@ import feedparser
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 
-from dracones_mcp.core import http
-from dracones_mcp.core.output import clip
+from dracones_mcp.core import http, recency
+from dracones_mcp.core.output import clip, read_html
 
 TAGS = {"aisafety"}
 RO = {"readOnlyHint": True, "openWorldHint": True}
@@ -55,6 +55,13 @@ def site_base(site_or_host: str) -> str:
 # ---------------------------------------------------------------- EA Forum (official bot mirror)
 EA_BOTS = "https://forum-bots.effectivealtruism.org"
 EA_INTERVAL = 1.0  # its robots.txt asks for a crawl delay of 1 s
+
+
+def official_url(url: str) -> str:
+    """The forum's own address for a page given through a mirror (greaterwrong.com, the bot mirror)."""
+    url = re.sub(r"^https?://ea\.greaterwrong\.com(?=/|$)", SITES["eaforum"], url)
+    url = re.sub(r"^https?://(?:www\.)?greaterwrong\.com(?=/|$)", SITES["lesswrong"], url)
+    return re.sub(rf"^{re.escape(EA_BOTS)}(?=/|$)", SITES["eaforum"], url)
 
 
 def readable_url(url: str) -> str:
@@ -106,10 +113,15 @@ def _ea_hit(kind: str, h: dict[str, Any]) -> str:
 
 async def ea_search(query: str, kind: str | None, limit: int, page: int) -> str:
     kinds = [kind] if kind else ["posts", "comments", "tags", "users", "sequences"]
-    data = await _ea_post("/api/search", {
-        "options": {"emptyStringSearchResults": "default"},
-        "queries": [{"indexName": f"test_{k}", "params": {"query": query, "hitsPerPage": limit, "page": page}}
-                    for k in kinds]}, 900)
+    try:
+        data = await _ea_post("/api/search", {
+            "options": {"emptyStringSearchResults": "default"},
+            "queries": [{"indexName": f"test_{k}", "params": {"query": query, "hitsPerPage": limit, "page": page}}
+                        for k in kinds]}, 900)
+    except http.UnreachableError as e:
+        raise http.UnreachableError(f"{e} Meanwhile, run this with your own web search: "
+                                    f"site:forum.effectivealtruism.org {query} (then forum_post reads the posts, from "
+                                    "an archived copy if needed).", e.status) from None
     out = []
     for k, res in zip(kinds, data):
         hits = res.get("hits") or []
@@ -118,20 +130,45 @@ async def ea_search(query: str, kind: str | None, limit: int, page: int) -> str:
     return "\n\n".join(out)
 
 
+async def _ea_archived(ref: str, why: Exception) -> str:
+    """The Internet Archive's copy of a post, for when the official mirror is down."""
+    url = f"{SITES['eaforum']}/posts/{ref}"
+    try:
+        raw = await http.fetch_raw(f"https://web.archive.org/web/2id_/{url}")
+    except ToolError:
+        raise http.UnreachableError(f"{why} There's no archived copy of {url} either. Look for the post with your own "
+                                    "web search.") from None
+    doc = await asyncio.to_thread(read_html, raw.text, url)
+    day = m.group(1) if (m := re.search(r"/web/(\d{8})", raw.url)) else ""
+    copied = f"{day[:4]}-{day[4:6]}-{day[6:]}" if day else "an unknown day"
+    return (f"# {doc['title']}\n{url}\nPosted {doc.get('published') or 'on an unknown date'}\n_Note: the EA Forum's "
+            f"mirror for agents was unreachable, so this is the Internet Archive's copy, saved {copied}. Karma and newer "
+            f"comments are missing._\n\n{doc['text']}")
+
+
 async def ea_post(ref: str, ttl: int = 3600) -> str:
     """One EA Forum post as markdown."""
+    try:
+        return await _ea_post_live(ref, ttl)
+    except http.UnreachableError as e:
+        if not re.fullmatch(r"[A-Za-z0-9]{17}", ref):
+            raise
+        return await _ea_archived(ref, e)
+
+
+async def _ea_post_live(ref: str, ttl: int) -> str:
     if not re.fullmatch(r"[A-Za-z0-9]{17}", ref):
         rows = (await ea_graphql(f'{{ posts(input:{{terms:{{view:"slugPost", slug:{json.dumps(ref)}}}}})'
                                  "{ results { _id } } }")).get("posts") or {}
         if not rows.get("results"):
-            raise http.UpstreamError(f"No EA Forum post with the slug {ref!r}. Give the post's URL or 17-character id.")
+            raise http.UpstreamError(f"No EA Forum post with the slug {ref!r}. Give the post's URL or 17-character id.", 404)
         ref = rows["results"][0]["_id"]
     data = await ea_graphql(
         f'{{ post(input:{{selector:{{_id:"{ref}"}}}}){{ result {{ _id title slug baseScore commentCount postedAt '
         "user { displayName } coauthors { displayName } tags { name } contents { markdown } } } }", ttl)
     p = (data.get("post") or {}).get("result")
     if not p:
-        raise http.UpstreamError(f"No EA Forum post with the id {ref!r}.")
+        raise http.UpstreamError(f"No EA Forum post with the id {ref!r}.", 404)
     who = ", ".join(u["displayName"] for u in [p.get("user"), *(p.get("coauthors") or [])] if u and u.get("displayName"))
     head = [f"# {p.get('title')}",
             f"{SITES['eaforum']}/posts/{p['_id']}/{p.get('slug') or ''}",
@@ -178,11 +215,39 @@ async def read_post(site: str, ref: str, ttl: int = 3600) -> str:
     return await forum_markdown(site, f"/api/post/{ref}", {"compact": 1}, ttl=ttl)
 
 
+async def find_post(post: str, site: str | None) -> tuple[str, str, str]:
+    """(site, ref, markdown). A bare id or slug doesn't say which forum it's from, so if
+    LessWrong doesn't have it, the EA Forum is tried, and the other way round for a wrong `site`."""
+    post = official_url(post.strip())
+    named = next((s for s, base in SITES.items() if base.split("//")[1].removeprefix("www.") in post), None)
+    first, ref = named or site or "lesswrong", _post_ref(post)
+    try:
+        return first, ref, await read_post(first, ref)
+    except http.UpstreamError as e:
+        if named or e.status != 404:
+            raise
+        other = "lesswrong" if first == "eaforum" else "eaforum"
+        try:
+            return other, ref, await read_post(other, ref)
+        except http.UpstreamError:
+            raise http.UpstreamError(f"Neither LessWrong nor the EA Forum has a post {ref!r}. Find it with "
+                                     "forum_search(site='both').", 404) from None
+
+
 async def search_site(site: str, query: str, kind: str | None, limit: int, page: int) -> str:
     if site == "eaforum":
-        return await ea_search(query, kind, limit, page)
+        return _mark_old(await ea_search(query, kind, limit, page))
     params = {"search": query, "limit": limit, "page": page} | ({"type": kind} if kind else {})
-    return await forum_markdown(site, "/api/search", params)
+    return _mark_old(await forum_markdown(site, "/api/search", params))
+
+
+def _mark_old(md: str) -> str:
+    """Say how old a result is next to its date, as the other search tools do."""
+    def one(m: re.Match[str]) -> str:
+        old = recency.age_text(m[2])
+        return f"{m[0]} (STALE: {old})" if old else m[0]
+
+    return re.sub(r"^(- \[.*(?:date: |· ))(\d{4}-\d\d-\d\d)(?: [\d:]+Z)?", one, md, flags=re.MULTILINE)
 
 
 # lesswrong.com and alignmentforum.org are one database behind two front ends. AF's
@@ -319,10 +384,10 @@ def register(mcp: FastMCP) -> None:
         limit: Annotated[int, "Results per type (max 20)"] = 10,
         page: Annotated[int, "Zero-based page"] = 0,
     ) -> str:
-        """Keyword search on LessWrong, the AI Alignment Forum, or the EA Forum (always
-        reachable: it's read through its official mirror for agents). The EA Forum is a separate site and database (forum.effectivealtruism.org), so
-        LessWrong results never include it: use site="eaforum" or "both". Results show
-        title, author, karma and date, with links. Karma is a rough quality signal.
+        """Keyword search on LessWrong, the AI Alignment Forum, or the EA Forum (read through
+        its official mirror for agents). The EA Forum is a separate site and database
+        (forum.effectivealtruism.org), so LessWrong results never include it: use
+        site="eaforum" or "both". Results show title, author, karma and date, with links. Karma is a rough quality signal.
         Use forum_post to read a result. Use forum_list to get recent or top posts by
         date range."""
         limit = min(max(limit, 1), 20)
@@ -351,12 +416,12 @@ def register(mcp: FastMCP) -> None:
         """Read a forum post as markdown (metadata, tags, body), optionally with its
         top comments. Comments are often where the sharpest critiques and
         counter-arguments are."""
-        site = site or ("alignmentforum" if "alignmentforum" in post else
-                        "eaforum" if "effectivealtruism" in post else "lesswrong")
-        ref = _post_ref(post)
-        body = await read_post(site, ref)
+        site, ref, body = await find_post(post, site)  # type: ignore[assignment]
+        day = m.group(1) if (m := re.search(r"\b(20\d\d-\d\d-\d\d)", body[:1500])) else None
         out: dict[str, Any] = {
             "site": site,
+            **({"published": day} if day else {}),
+            **({"age_note": note} if (note := recency.age_note(day)) else {}),
             "total_chars": len(body),
             "content": clip(body[offset:], max_chars),
             "has_more": offset + max_chars < len(body),
@@ -410,7 +475,8 @@ def register(mcp: FastMCP) -> None:
         note = {"note": data["_mirror_note"]} if "_mirror_note" in data else {}
         return {"site": site, **note, "count": len(rows), "posts": [
             {"title": r["title"], "url": r.get("pageUrl"), "karma": r.get("baseScore"),
-             "date": (r.get("postedAt") or "")[:10], "comments": r.get("commentCount"),
+             "date": (day := (r.get("postedAt") or "")[:10]), "comments": r.get("commentCount"),
+             **({"stale": old} if (old := recency.age_text(day)) else {}),
              "author": (r.get("user") or {}).get("displayName"),
              "tags": [t["name"] for t in (r.get("tags") or [])][:6]}
             for r in rows

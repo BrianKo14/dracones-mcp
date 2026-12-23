@@ -90,6 +90,10 @@ class UnreachableError(UpstreamError):
     as opposed to rejecting the request. Callers with a mirror can fall back on this."""
 
 
+class BusyError(UnreachableError):
+    """Our own queue for a one-at-a-time service is too long to wait in."""
+
+
 class RateLimitedError(UnreachableError):
     """The service answered 429, or is in a cooldown some process on this machine
     recorded after a 429. `retry_in` is the seconds left (0 if unknown)."""
@@ -106,6 +110,11 @@ def looks_like_bot_wall(text: str, status: int = 200) -> bool:
     head = text[:6000]
     markers = _BOT_WALL_MARKERS + (_BOT_WALL_MARKERS_ON_ERROR if status >= 400 else ())
     return any(m in head for m in markers)
+
+
+def challenged(resp: httpx.Response) -> bool:
+    """AWS WAF answers scripts with an empty 202 (or 405) and this header: a wall that looks like success."""
+    return resp.headers.get("x-amzn-waf-action", "").lower() in ("challenge", "captcha")
 
 
 def _error_summary(text: str, limit: int = 300) -> str:
@@ -309,6 +318,7 @@ async def request(
     cooldown: float = 0.0,
     limited_marker: str = "",
     retry_timeouts: bool = True,
+    max_wait: float | None = None,
 ) -> Any:
     """HTTP request with retries/backoff, optional caching, bot-wall detection.
 
@@ -323,6 +333,9 @@ async def request(
     (treated like a 429, and never cached).
     `retry_timeouts=False`: a timeout is final. For slow paid calls, where a retry doubles
     both the wait and the bill.
+    `max_wait`: one request at a time for this service, with `min_interval` counted from the end
+    of the previous one, and at most this many seconds in the queue (then BusyError). For GDELT,
+    which can take 20 s to answer and counts its interval from there.
     """
     params = {k: v for k, v in (params or {}).items() if v is not None}
     headers_sig = ",".join(sorted((headers or {}).keys()))  # never cache secrets themselves
@@ -335,17 +348,23 @@ async def request(
 
     last_exc: Exception | None = None
     for attempt in range(retries + 1):
+        serial = max_wait is not None
         if min_interval or cooldown:
-            await _wait_turn(service, min_interval)
+            lease = (timeout or 60.0) + min_interval if serial else min_interval
+            await _wait_turn(service, lease, max_wait)
         try:
-            resp = await client().request(
-                method,
-                url,
-                params=params or None,  # empty dict would wipe the URL's own query string
-                json=json_body,
-                headers=headers,
-                timeout=timeout or DEFAULT_TIMEOUT,
-            )
+            try:
+                resp = await client().request(
+                    method,
+                    url,
+                    params=params or None,  # empty dict would wipe the URL's own query string
+                    json=json_body,
+                    headers=headers,
+                    timeout=timeout or DEFAULT_TIMEOUT,
+                )
+            finally:
+                if serial:  # also when it failed or the caller gave up
+                    _free_slot(service, min_interval)
         except httpx.HTTPError as e:  # network-level
             last_exc = e
             if attempt >= retries or (isinstance(e, httpx.TimeoutException) and not retry_timeouts):
@@ -368,6 +387,8 @@ async def request(
         text = resp.text
         if limited and not looks_like_bot_wall(text, resp.status_code):
             raise RateLimitedError(service, _retry_after(resp) or 0, _error_summary(text))
+        if challenged(resp):
+            raise BlockedError(str(resp.url))
         if resp.status_code >= 400 or looks_like_bot_wall(text, resp.status_code):
             raise _status_error(service, resp.status_code, text, str(resp.url), keyed)
 
@@ -439,6 +460,7 @@ async def fetch_raw(url: str) -> Raw:
                             raise UpstreamError(f"{host}: the file is over {MAX_DOWNLOAD // 1_000_000} MB; not read.")
                     raw = Raw(str(resp.url), ctype, b"".join(chunks), resp.charset_encoding)
                     status, retry_after = resp.status_code, _retry_after(resp)
+                    wall = challenged(resp)
         except TimeoutError:
             last = f"no complete answer within {PAGE_DEADLINE_S:.0f} s"
             break
@@ -448,6 +470,8 @@ async def fetch_raw(url: str) -> Raw:
                 break
             await asyncio.sleep(1)
             continue
+        if wall:
+            raise BlockedError(raw.url)
         if status in RETRY_STATUS and attempt == 0 and not looks_like_bot_wall(raw.text, status):
             await asyncio.sleep(min(retry_after or 1.5, 8))
             continue
@@ -458,6 +482,10 @@ async def fetch_raw(url: str) -> Raw:
                 f"If it used to exist, try fetch_page('https://web.archive.org/web/{url}').", status)
         if status >= 400 or (not raw.content.startswith(b"%PDF") and looks_like_bot_wall(raw.text, status)):
             raise _status_error(host, status, raw.text, raw.url, keyed=False)
+        if not raw.content.strip():
+            raise UpstreamError(f"{host} answered HTTP {status} with an empty page: nothing was read. Sites do this to "
+                                "scripts, and for pages that need a browser. Look for another copy with your own web "
+                                "search, or open it in a browser.", status)
         return raw
     raise UnreachableError(f"{host} is unreachable ({last}). The site may be down or the address wrong. "
                            "Don't keep retrying: look for another copy with your own web search.")
@@ -512,7 +540,39 @@ def start_cooldown(service: str, seconds: float) -> None:
                    (service, time.time() + seconds))
 
 
-async def _wait_turn(service: str, min_interval: float) -> None:
+def _take_slot(service: str, lease: float) -> float:
+    """For one-at-a-time services: take the slot if it's free (0), else the seconds until it is.
+    The lease ends by itself, so a process that dies doesn't block the others."""
+    with closing(_throttle_db()) as db:
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            next_slot, cool_until = db.execute("SELECT next_slot, cool_until FROM throttle WHERE service=?",
+                                               (service,)).fetchone() or (0.0, 0.0)
+            now = time.time()
+            if cool_until > now:
+                raise RateLimitedError(service, cool_until - now)
+            if next_slot > now:
+                return next_slot - now
+            db.execute("INSERT INTO throttle (service, next_slot, cool_until) VALUES (?, ?, 0) "
+                       "ON CONFLICT(service) DO UPDATE SET next_slot=excluded.next_slot", (service, now + lease))
+            return 0.0
+        finally:
+            db.execute("COMMIT")
+
+
+def _free_slot(service: str, min_interval: float) -> None:
+    with closing(_throttle_db()) as db:
+        db.execute("UPDATE throttle SET next_slot=? WHERE service=?", (time.time() + min_interval, service))
+
+
+async def _wait_turn(service: str, min_interval: float, max_wait: float | None = None) -> None:
+    if max_wait is not None:
+        give_up = time.monotonic() + max_wait
+        while (wait := await asyncio.to_thread(_take_slot, service, min_interval)) > 0:
+            if time.monotonic() >= give_up:
+                raise BusyError(f"{service} takes one request at a time and others are queued")
+            await asyncio.sleep(min(wait, 1.0))
+        return
     wait = await asyncio.to_thread(_reserve_slot, service, min_interval)
     if wait > 0:
         await asyncio.sleep(wait)

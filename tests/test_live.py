@@ -50,6 +50,7 @@ async def test_eaforum_read_list_comments():
     ("searchlight", "ai"), ("harris-poll", "AI"), ("emerson", "national poll"), ("siena", "poll"),
     ("marquette", "poll"), ("kff", "AI"), ("ppc-umd", "artificial intelligence"),
     ("elon-itdf", "artificial intelligence"), ("ifs", "ai poll"),
+    ("prri", "artificial intelligence"), ("cygnal", "AI"), ("public-first", "AI"), ("more-in-common", "AI"),
 ])
 async def test_org_search_each_source(source, query):
     out = json.loads(await _call("org_search", {"query": query, "sources": [source], "limit": 3}))

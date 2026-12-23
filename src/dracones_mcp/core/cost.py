@@ -92,11 +92,10 @@ class SpendState:
     def try_reserve(self, tool: str, est: float) -> bool:
         """Reserve the call's cost if it may run now. No await in here: checking and
         reserving must be one step, or parallel calls all pass the same check."""
-        once = self.approved_once[tool] > 0
-        if any(self.objections(tool, est)) and not once:
-            return False
-        if once:
-            self.approved_once[tool] -= 1
+        if any(self.objections(tool, est)):
+            if self.approved_once[tool] <= 0:
+                return False
+            self.approved_once[tool] -= 1  # only spent on a call that needed it
         self.reserved += est
         return True
 
@@ -156,7 +155,9 @@ class CostGuardMiddleware(Middleware):
             ctx,
             key="dracones_spend_approval",
             message=(f"Paid call: `{name}` with {_short_args(args)}.\n"
-                     f"Estimated cost {_usd(est)} ({'; '.join(reason)}). Approve?"),
+                     f"Estimated cost {_usd(est)} ({'; '.join(reason)}). Approve?"
+                     + (f" Approving for the session also adds {_usd(max(settings.session_budget_usd, est))} to the "
+                        "budget; approving once doesn't." if over_budget else "")),
             response_model=SpendDecision,
             fallback_resume=(
                 f"Ask the user whether to spend ~{_usd(est)} on `{name}`. If they approve, call "
@@ -176,10 +177,11 @@ class CostGuardMiddleware(Middleware):
                 "message": f"The user declined the paid call to `{name}`. Do not retry; "
                 "use a free alternative or ask the user how to proceed.",
             })
+        # "Once" covers this call and nothing else: the calls waiting behind it ask again.
         if decision == "approve_for_session":
             st.approved_session.add(name)
-        if over_budget:
-            st.extra_budget += max(settings.session_budget_usd, est)
+            if over_budget:
+                st.extra_budget += max(settings.session_budget_usd, est)
         return None
 
 

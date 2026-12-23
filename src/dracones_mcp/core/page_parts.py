@@ -23,6 +23,8 @@ _CHART_WORDS = re.compile(r"\b(charts?|graphs?|figures?|plots?|polls?|surveys?|c
                           r"line graph|bars?|histogram|diagram)\b|\d\s?%", re.I)
 _DECOR = re.compile(r"logo|icon|avatar|headshot|portrait|author|byline|sprite|pixel|badge|emoji|gravatar|"
                     r"spacer|placeholder|banner|advert|social|share-|button|arrow", re.I)
+_TEASER_BOX = re.compile(r"teaser|list[-_]item|related|recirc|promo|(?:^|[\s_-])card(?:$|\s)", re.I)
+_PHOTO = re.compile(r"getty|shutterstock|istock|unsplash|pexels|adobe-?stock|photo|hero|\.jpe?g", re.I)
 _SPACE = re.compile(r"\s+")
 
 
@@ -75,6 +77,35 @@ def _caption(node: Any) -> str:
     return ""
 
 
+def _is_teaser(node: Any, base_url: str) -> bool:
+    """A picture that links to another page belongs to that page ("Latest polls"), not to this one.
+    Charts often link too, but to their own full-size image or detail page (Pew)."""
+    if re.search(r"\b(charts?|graphs?|histogram|table) (?:showing|of|that|with)\b", node.attributes.get("alt") or "", re.I):
+        return False
+    stem = re.sub(r"\W|_", "", unquote(urlparse(node.attributes.get("src") or "").path.rsplit("/", 1)[-1]).rsplit(".", 1)[0]).lower()
+
+    def elsewhere(a: Any) -> bool:
+        url = urljoin(base_url, a.attributes.get("href") or "").split("#")[0]
+        last = re.sub(r"\W|_", "", urlparse(url).path.rstrip("/").rsplit("/", 1)[-1]).lower()
+        if len(stem) > 5 and (stem in last or (len(last) > 5 and last in stem)):
+            return False  # named after the picture: its own page
+        return (url.startswith("http") and url.rstrip("/") != base_url.split("#")[0].rstrip("/")
+                and not re.search(r"\.(png|jpe?g|webp|gif|svg|avif|pdf|csv|xlsx?)$", urlparse(url).path, re.I)
+                and not any(h in _host(url) for h in _CHART_HOSTS))
+
+    p = node.parent
+    for _ in range(4):
+        if p is None or p.tag in ("article", "main", "body"):
+            return False
+        if p.tag == "a":
+            return elsewhere(p)
+        if _TEASER_BOX.search(p.attributes.get("class") or ""):  # the headline next to the picture has the link
+            if any(elsewhere(a) for a in p.css("a[href]")):
+                return True
+        p = p.parent
+    return False
+
+
 def _in_figure(node: Any) -> bool:
     p = node.parent
     for _ in range(4):
@@ -86,7 +117,7 @@ def _in_figure(node: Any) -> bool:
     return False
 
 
-def _describe(node: Any, base_url: str) -> dict[str, Any] | None:
+def _describe(node: Any, base_url: str, title: str = "", numbers: bool = False) -> dict[str, Any] | None:
     """{kind: chart|image|video|embed, label, url, text?} for a visual node, or None if it's decoration."""
     a = node.attributes
     label = _clean(a.get("title") or a.get("aria-label") or a.get("alt") or "") or ""
@@ -132,22 +163,30 @@ def _describe(node: Any, base_url: str) -> dict[str, Any] | None:
     name = unquote(urlparse(src).path.rsplit("/", 1)[-1])
     if not label and len(re.findall(r"[A-Za-z]{3,}", name)) >= 5:  # "Most-Americans-Are-Not-Hearing-Much…jpg"
         label = _clean(re.sub(r"[-_]+", " ", name.rsplit(".", 1)[0]))
-    chart = bool(_CHART_WORDS.search(label) or re.search(r"chart|graph|figure|(?<![a-z])fig[-_ ]?\d|poll|survey|topline|crosstab",
+    if _is_teaser(node, base_url):
+        return None
+    # Alt text that only repeats the headline ("Americans oppose…") describes the article, not the picture.
+    headline = bool(label and title) and label.lower() in title.lower()
+    chart = bool((_CHART_WORDS.search(label) and not headline) or re.search(r"chart|graph|figure|(?<![a-z])fig[-_ ]?\d|poll|survey|topline|crosstab",
                                                          name, re.I))
     if not chart and (_DECOR.search(" ".join((a.get("class") or "", name, a.get("alt") or "")))
                       or name.lower().endswith((".svg", ".gif", ".ico"))):
         return None
+    # A poll write-up whose charts are PNGs without a description (Ipsos, IFS): they hold the numbers.
+    if not chart and numbers and (not label or headline) and not _PHOTO.search(f"{name} {src}"):
+        return {"kind": "chart", "label": "no description; probably a chart", "url": urljoin(base_url, src)}
     return {"kind": "chart" if chart else "image", "label": label, "url": urljoin(base_url, src)}
 
 
-def mark_visuals(main: Any, base_url: str) -> list[dict[str, Any]]:
+def mark_visuals(main: Any, base_url: str, title: str = "") -> list[dict[str, Any]]:
     """Replace charts, videos and embeds in the page body with a marker that survives the
     markdown conversion, and list them. Plain photos are only listed."""
     out: list[dict[str, Any]] = []
     seen: set[str] = set()
     n = 0
+    numbers = len(re.findall(r"\d\s?%|\bpercent\b", main.text(separator=" "))) >= 3
     for node in main.css("iframe, svg, canvas, img"):
-        v = _describe(node, base_url)
+        v = _describe(node, base_url, title, numbers)
         if v is None:
             continue
         key = v["url"] if node.tag in ("iframe", "img") else f"{node.tag}:{v.get('text')}:{v['label']}:{n}"
@@ -169,6 +208,12 @@ def mark_visuals(main: Any, base_url: str) -> list[dict[str, Any]]:
         text += (f"; its labels: {v['text']}" if v.get("text") else "") + "]"
         node.replace_with(f" {text} ")
     return out
+
+
+def svg_labels(svg: str) -> str:
+    """The words and numbers drawn in an SVG chart."""
+    texts = [_clean(re.sub(r"<[^>]+>", " ", t), 120) for t in re.findall(r"<text\b[^>]*>(.*?)</text>", svg, re.S | re.I)]
+    return _clean(" | ".join(t for t in texts if t), 5000)
 
 
 def scripted_charts(raw_html: str, known: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -305,8 +350,9 @@ def published_date(tree: Any, base_url: str) -> str | None:
     if (m := re.search(r"/(20\d\d)/(\d\d)/(\d\d)/", base_url)) or (m := re.search(r"/(20\d\d)/(\d\d)/", base_url)):
         return "-".join(m.groups())
     for sel in ("article time[datetime]", "main time[datetime]"):
-        if (t := tree.css_first(sel)) and (d := _iso(t.attributes.get("datetime"))):
-            return d
+        days = [d for t in tree.css(sel) if (d := _iso(t.attributes.get("datetime")))]
+        if days:  # many different dates: a list of posts, which has no date of its own
+            return days[0] if len(set(days)) <= 3 else None
     # Last resort: a date printed right under the headline.
     if h1 := tree.css_first("h1"):
         body = (tree.css_first("article") or tree.css_first("main") or tree.body).text(separator=" ")

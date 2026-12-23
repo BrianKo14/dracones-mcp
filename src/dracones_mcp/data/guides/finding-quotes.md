@@ -13,8 +13,8 @@ Steps
 - `video_search("<speaker> interview <topic>", sort="date")` for recent material.
 - `video_transcript(url, query='"elected" OR mandate')` returns matching passages with timestamped links. Widen `window_s` for context.
 - For X: `x_search("posts by @handle about ...", only_handles=["handle"], from_date=...)`, then check the post itself with `social_fetch("/v1/twitter/tweet", {"url": ...})`.
-- **Always** run `verify_quote(quote, url)`. Only `exact` or `near_verbatim` may be presented in quotation marks, and copy the returned `matched_text`, which is the source's own wording. `altered` means a number, a "not" or a direction word is different: fix it. Read any `warning` about a negation just before the quote. Otherwise paraphrase and say so.
-- Add `speaker=` and `date=` to check who the source credits and when. A name nearby isn't proof: read the snippet.
+- **Always** run `verify_quote(quote, url)`. Only `exact` or `near_verbatim` may be presented in quotation marks, and copy the returned `matched_text`, which is the source's own wording. `altered` means a number, a "not", a group or another key word is different: fix it. Read any `warning` about a negation just before the quote. Otherwise paraphrase and say so.
+- Add `speaker=` and `date=` to check who the source credits and when. A name nearby isn't proof: read the snippet. `different_person_in_source` means the source has someone else with that surname.
 - Note the context. Does the surrounding text change the meaning?
 
 Output: the quote, speaker and role, date, source link with timestamp, verify_quote verdict, a one-line context note, and a recency flag.

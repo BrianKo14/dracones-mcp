@@ -548,3 +548,137 @@ async def test_news_search_gdelt_429_cooldown_and_messages(monkeypatch):
     async with Client(build_server()) as c:
         r = await c.call_tool("news_search", {"query": "AI", "mode": "tone_timeline"}, raise_on_error=False)
     assert r.is_error and "unreachable" in r.content[0].text and "not a rate limit" in r.content[0].text
+
+
+# ---------------------------------------------------------------- what the first round of fixes missed
+def test_instructions_fit_in_claude_code():
+    from dracones_mcp.server import INSTRUCTIONS
+
+    assert len(INSTRUCTIONS) < 3_800  # Claude Code cuts them at about 4,096 characters
+
+
+async def test_approving_once_covers_one_call_only(monkeypatch):
+    """Over the session budget, a single "once" used to add a whole new budget for the calls behind it."""
+    import asyncio
+
+    monkeypatch.setenv("DRACONES_SESSION_BUDGET_USD", "0.4")
+    monkeypatch.setenv("DRACONES_COST_CONFIRM_USD", "5")
+    reset_settings()
+    asked = []
+
+    async def handler(message, response_type, params, context):
+        asked.append(message)
+        await asyncio.sleep(0.02)
+        return {"decision": "approve_once"}
+
+    async with Client(_paid_server(), elicitation_handler=handler) as c:
+        rs = await asyncio.gather(*[call(c, "pricey", {"x": i}) for i in range(3)])
+    assert not any(r.is_error for r in rs)
+    assert len(asked) == 3
+
+
+def test_a_once_approval_is_kept_for_a_call_that_needs_it():
+    from dracones_mcp.core.cost import SpendState
+
+    st = SpendState()
+    st.approved_once["t"] = 1
+    assert st.try_reserve("t", 0.001) and st.approved_once["t"] == 1  # cheap: no approval used
+    assert st.try_reserve("t", 0.5) and st.approved_once["t"] == 0
+    assert not st.try_reserve("t", 0.5)
+
+
+async def test_x_snapshot_says_its_posts_are_the_popular_ones(monkeypatch):
+    import httpx
+    import respx
+
+    monkeypatch.setenv("SCRAPECREATORS_API_KEY", "k")
+    monkeypatch.setenv("DRACONES_COST_CONFIRM_USD", "100")
+    reset_settings()
+    base = "https://api.scrapecreators.com"
+    old = [{"legacy": {"created_at": "Wed Oct 08 12:00:00 +0000 2025", "favorite_count": 0, "id_str": str(i)}} for i in range(25)]
+    new = {"legacy": {"created_at": "Tue Dec 01 12:00:00 +0000 2026", "favorite_count": 5, "id_str": "99"}}
+    with respx.mock as m:
+        m.get(f"{base}/v1/twitter/profile").mock(return_value=httpx.Response(200, json={
+            "success": True, "legacy": {"name": "A", "screen_name": "a", "followers_count": 10}}))
+        m.get(f"{base}/v1/twitter/user-tweets").mock(return_value=httpx.Response(200, json={
+            "success": True, "tweets": [*old, new]}))
+        async with Client(build_server()) as c:
+            snap = _payload(await c.call_tool("creator_snapshot", {"platform": "twitter", "handle": "a"}))
+    assert snap["metrics"]["last_post_seen"].startswith("2026-12-01")  # it's the 26th in the list
+    assert "last_post" not in snap["metrics"] and "most popular" in snap["note"]
+
+
+async def test_forum_links_reach_the_right_forum(monkeypatch):
+    from dracones_mcp.core import http
+    from dracones_mcp.tools import forums
+
+    assert forums.official_url("https://ea.greaterwrong.com/posts/x") == "https://forum.effectivealtruism.org/posts/x"
+    assert forums.official_url("https://www.greaterwrong.com/posts/x") == "https://www.lesswrong.com/posts/x"
+
+    async def read(site, ref, ttl=3600):
+        if site != "eaforum":
+            raise http.UpstreamError("no such post", 404)
+        return f"# Post {ref}\nhttps://forum.effectivealtruism.org/posts/{ref}/s\nBy A · 2026-11-02"
+
+    monkeypatch.setattr(forums, "read_post", read)
+    site, _, _ = await forums.find_post("abcdefghijklmnopq", None)  # a bare id may be from either forum
+    assert site == "eaforum"
+
+
+async def test_ea_post_falls_back_on_the_archive_when_the_mirror_is_down(monkeypatch):
+    import httpx
+    import respx
+
+    from dracones_mcp.core import http
+    from dracones_mcp.tools import forums
+
+    async def down(*a, **k):
+        raise http.UnreachableError("EA Forum unreachable.")
+
+    monkeypatch.setattr(forums, "_ea_post", down)
+    ref = "abcdefghijklmnopq"
+    with respx.mock as m:
+        m.get(url__startswith="https://web.archive.org/web/").mock(return_value=httpx.Response(
+            200, html=f"<html><title>Archived</title><body><article><p>{'Body text. ' * 60}</p></article></body></html>"))
+        text = await forums.ea_post(ref)
+    assert "Internet Archive" in text and "Body text." in text
+    with pytest.raises(http.UnreachableError, match="site:forum.effectivealtruism.org"):
+        await forums.ea_search("ai polls", "posts", 5, 0)
+
+
+def test_dates_in_addresses():
+    from dracones_mcp.tools.orgs import date_from_url
+
+    assert date_from_url("https://x.example/blog/2023/5/10/a/") == "2023-05-10"
+    assert date_from_url("https://x.example/economist-poll-december-4-7-2026") == "2026-12-07"
+    assert date_from_url("https://x.example/toplines-nov-2026.pdf") == "2026-11"
+    assert date_from_url("https://x.example/what-may-come") is None
+
+
+async def test_a_pollster_without_a_match_still_shows_its_ai_polls(monkeypatch):
+    from dracones_mcp.tools import orgs
+
+    async def adapter(cfg, query, qtok, limit):
+        items = [{"title": "The Age of AI: 73% Concerned", "url": "https://p.example/ai", "date": "2026-09-30"}]
+        return orgs.rank(items, qtok, keep_unmatched=False, min_score=0.9)
+
+    monkeypatch.setitem(orgs.ADAPTERS, "listing", adapter)
+    entry = {"id": "p", "url": "https://p.example", "search": [{"method": "listing"}]}
+    rows, status = await orgs._search_one(entry, "AI regulation", orgs.tokens("AI regulation"), 10, None)
+    assert rows[0]["loose_match"] and status["related"] == 1
+    rows, _ = await orgs._search_one(entry, "minimum wage", orgs.tokens("minimum wage"), 10, None)
+    assert rows == []
+
+
+async def test_gdelt_takes_one_request_at_a_time():
+    import asyncio
+
+    from dracones_mcp.core import http
+
+    assert http._take_slot("svc", 60) == 0.0
+    assert http._take_slot("svc", 60) > 50  # someone is on it
+    with pytest.raises(http.BusyError):
+        await http._wait_turn("svc", 60, max_wait=0)
+    http._free_slot("svc", 0.0)
+    await asyncio.sleep(0.01)
+    assert http._take_slot("svc", 60) == 0.0

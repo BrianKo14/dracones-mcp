@@ -14,7 +14,7 @@ Steps
    - effect of question wording, and message tests
    - expert vs public opinion
 1. **Map it**: `find_sources("public opinion polling", kind="polling")` lists the pollsters and trackers we know, with caveats.
-2. **Search the pollsters**: `org_search(query, kind="polling")` covers Pew, Gallup, YouGov, AP-NORC, Ipsos, Quinnipiac, Marist, Morning Consult, Echelon, Navigator, Emerson, Siena, Marquette, Harris, KFF, Data for Progress, AIPI, Searchlight, Rethink Priorities, Epoch and others. It matches mostly on page titles and stops waiting for a slow site after 10-15 s: sites under `unfinished` need a second call. Then `org_search(query, sources=["fli", "controlai", "pauseai", "cais", "govai", "stanford-ai-index", "ai-impacts"])` finds polls that orgs commissioned and expert surveys.
+2. **Search the pollsters**: `org_search(query, kind="polling")` covers Pew, Gallup, YouGov, AP-NORC, Ipsos, Quinnipiac, Marist, Morning Consult, Echelon, Navigator, Emerson, Siena, Marquette, Harris, KFF, PRRI, Cygnal, Public First, More in Common, Data for Progress, AIPI, Searchlight, Rethink Priorities, Epoch and others. It matches mostly on page titles (results marked `loose_match` are that pollster's AI polls in general: a topline often covers a topic its title doesn't name) and stops waiting for a slow site after 10-15 s: sites under `unfinished` need a second call. Then `org_search(query, sources=["fli", "controlai", "pauseai", "cais", "govai", "stanford-ai-index", "ai-impacts"])` finds polls that orgs commissioned and expert surveys.
    - Use the sites' own words. Pollsters write "artificial intelligence", "AI", "superhuman AI", "advanced AI" and "superintelligence" for overlapping things. Rephrase 2–3 times.
    - Ready-made lists: PauseAI's polls page (`org_search(sources=["pauseai"])`), Epoch's polling waves (`epoch-polling`) and the AI Index's public-opinion chapter.
 3. **Community analysis**: `forum_search(query, site="both")`. EA Forum and LessWrong posts often re-analyze polls or report message tests (Rethink Priorities, AIPI, YouGov crosstabs).
@@ -22,8 +22,8 @@ Steps
 5. **Go to the primary document.** An article or a pollster's own write-up isn't enough. `fetch_page` lists the toplines and crosstabs it links to under `primary_documents`: open them.
    - `fetch_page(pdf, find="<keyword>|<synonym>")` gives the page numbers.
    - `fetch_page(pdf, tables=true, pages="4-6")` gives the tables as rows and columns, with blank cells kept in place. Use it for every subgroup number. Reading crosstabs from the plain text mixes up columns.
-   - If the number is in a chart (`charts_not_shown`, "see chart 37"), open the chart's link. Datawrapper links return their data through `fetch_page`. Otherwise use a browser or `request_human`.
-6. **Check it**: `verify_quote(url=pdf, quote="<question wording>", claim="<the number as you'll write it>", date="<field dates>")`.
+   - If the number is in a chart (`charts_not_shown`, "see chart 37"), open the chart's url with `fetch_page`: images come back as a picture you can read, Datawrapper links as data. For a PDF page that is a chart: `fetch_page(pdf, look=true, pages="12")`. Interactive embeds need a browser or `request_human`. Use only numbers printed on the chart, and say they were read from a chart.
+6. **Check it**: `verify_quote(url=pdf, quote="<question wording>", claim="<the number as you'll write it>", date="<field dates>")`. It also says when your number is a rounding (`rounded_from`), a difference you calculated (`calculated_from`) or has the opposite sign in the source: tell the reader.
 7. **Close**: `research_coverage(web_searches=[…])`, then fill what's empty or say so.
 
 Checklist for every poll you report

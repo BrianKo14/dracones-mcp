@@ -22,7 +22,7 @@ import feedparser
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 
-from dracones_mcp.core import coverage, http
+from dracones_mcp.core import coverage, http, recency
 from dracones_mcp.core.cost import register_cost
 from dracones_mcp.core.output import clip, stdout_to_stderr
 from dracones_mcp.core.provenance import session_key
@@ -200,8 +200,8 @@ def register(mcp: FastMCP) -> None:
         limit: int = 10,
         sort: Literal["relevance", "date"] = "relevance",
     ) -> dict[str, Any]:
-        """Search YouTube (free, via yt-dlp). Returns id, title, channel, duration and
-        views. Then use video_transcript(url, query=...) to find quotes with
+        """Search YouTube (free, via yt-dlp). Returns id, title, channel, duration, views and
+        an approximate date (old ones are marked `stale`). Then use video_transcript(url, query=...) to find quotes with
         timestamped links. Interviews and podcasts are where most executive quotes live."""
         prefix = "ytsearchdate" if sort == "date" else "ytsearch"
 
@@ -209,7 +209,8 @@ def register(mcp: FastMCP) -> None:
             import yt_dlp
 
             opts = {"quiet": True, "no_warnings": True, "extract_flat": True, "skip_download": True,
-                    "noprogress": True, "logger": _SilentLogger()}
+                    "noprogress": True, "logger": _SilentLogger(),
+                    "extractor_args": {"youtubetab": {"approximate_date": [""]}}}  # from "2 years ago"
             with stdout_to_stderr(), yt_dlp.YoutubeDL(opts) as ydl:
                 return ydl.extract_info(f"{prefix}{min(limit, 50)}:{query}", download=False) or {}
 
@@ -221,10 +222,11 @@ def register(mcp: FastMCP) -> None:
                 "url": e.get("url") or f"https://www.youtube.com/watch?v={e.get('id')}",
                 "channel": e.get("channel") or e.get("uploader"),
                 "duration": _ts(e["duration"]) if e.get("duration") else None,
-                "views": e.get("view_count"),
+                "views": e.get("view_count"), "date_approx": (day := _day(e.get("timestamp"))),
+                **({"stale": old} if (old := recency.age_text(day)) else {}),
                 "description": (e.get("description") or "")[:200] or None,
             })
-        return {"query": query, "count": len(vids), "videos": vids}
+        return {"query": query, "count": len(vids), "videos": vids, **coverage.reminder(session_key())}
 
     @mcp.tool(tags=TAGS, annotations=RO)
     async def video_transcript(
@@ -316,7 +318,8 @@ def register(mcp: FastMCP) -> None:
     async def news_search(
         query: Annotated[
             str,
-            'Words, "exact phrases", OR, -exclude, domain:nytimes.com (or site:), sourcecountry:US (GDELT only)',
+            'Words, "exact phrases", OR, -exclude, domain:nytimes.com (or site:). GDELT only: sourcecountry:US, '
+            "sourcelang:spanish (English unless you set one of these)",
         ],
         days: Annotated[int, "Look-back window in days (GDELT covers roughly the last 3 months)"] = 7,
         mode: Annotated[
@@ -337,6 +340,8 @@ def register(mcp: FastMCP) -> None:
         if source == "googlenews":
             return {**await _google_news(query, days, limit), **reminder}
         query = to_gdelt(query)
+        if not re.search(r"\bsource(?:lang|country):", query):
+            query += " sourcelang:english"
 
         gmode = {"articles": "ArtList", "volume_timeline": "TimelineVolRaw", "tone_timeline": "TimelineTone"}[mode]
         params = {"query": query, "mode": gmode, "format": "json", "timespan": f"{days}d",
@@ -345,14 +350,16 @@ def register(mcp: FastMCP) -> None:
             raw = await http.get_text("https://api.gdeltproject.org/api/v2/doc/doc", params=params,
                                       cache_ttl=900, service="GDELT", timeout=45, retries=1,
                                       min_interval=6.0, retry_wait=8, cooldown=GDELT_COOLDOWN,
-                                      limited_marker="Please limit requests")
+                                      limited_marker="Please limit requests", max_wait=GDELT_MAX_WAIT)
             import json
 
             data = json.loads(raw)
         except http.UnreachableError as e:
             limited = isinstance(e, http.RateLimitedError)
-            why = ("GDELT is rate-limiting this IP" if limited
-                   else f"GDELT is unreachable ({str(e)[:150]})")
+            busy = isinstance(e, http.BusyError)
+            why = ("GDELT is rate-limiting this IP" if limited else
+                   "GDELT is busy with other searches from this computer" if busy else
+                   f"GDELT is unreachable ({str(e)[:150]})")
             if mode == "articles":
                 out = await _google_news(query, days, limit)
                 out["note"] = f"{why}; fell back to Google News. " + out.get("note", "")
@@ -367,8 +374,9 @@ def register(mcp: FastMCP) -> None:
                     'dated headlines from news_search(source="googlenews") (capped at ~100 items).'
                 ) from None
             raise http.UpstreamError(
-                f"{why}. This is a network or server problem, not a rate limit. "
-                "Retry later. Timelines are only available from GDELT."
+                f"{why}. " + ("Call again in a few seconds. " if busy else
+                              "This is a network or server problem, not a rate limit. Retry later. ")
+                + "Timelines are only available from GDELT."
             ) from None
         except ValueError:
             raise http.UpstreamError(f"GDELT: {raw.strip()[:300]}") from None
@@ -396,7 +404,8 @@ async def _google_news(query: str, days: int, limit: int) -> dict[str, Any]:
             "articles": [_google_news_item(e) for e in feed.entries[:limit]],
             "note": ("Google News gives no usable article links (its redirects open a consent page). To read "
                      "an article, run its `web_search` text with your own web search and fetch_page the URL "
-                     "you find. Don't cite a headline you haven't opened.")}
+                     "you find. If that finds nothing, drop the quotes and the site: part. Don't cite a headline you "
+                     "haven't opened.")}
 
 
 def _google_news_item(e: Any) -> dict[str, Any]:
@@ -417,6 +426,7 @@ def _google_news_item(e: Any) -> dict[str, Any]:
 # After a 429, how long every server process on this machine stops calling GDELT.
 # Each call during a penalty seems to extend it, so we fail fast instead of retrying.
 GDELT_COOLDOWN = 120.0
+GDELT_MAX_WAIT = 30.0  # seconds in our own queue before falling back to Google News
 
 
 def to_google(q: str) -> str:
@@ -430,6 +440,10 @@ def to_google(q: str) -> str:
 def to_gdelt(q: str) -> str:
     """Google-style site: is GDELT's domain:. It takes no www. or path."""
     return re.sub(r"\bsite:(?:https?://)?(?:www\.)?([\w.-]+)[^\s)]*", r"domain:\1", q)
+
+
+def _day(ts: Any) -> str | None:
+    return time.strftime("%Y-%m-%d", time.gmtime(ts)) if ts else None
 
 
 def _gdelt_date(s: str | None) -> str | None:

@@ -12,7 +12,7 @@ Discovery
 3. Expand from a good seed: look at who they follow, collaborate with, or tag. Use `/v1/tiktok/user/following` and `/v1/instagram/user/tagged-posts`.
 
 Vetting (each candidate)
-- `creator_snapshot(platform, handle)` gives real followers, median views, engagement rate, and last-post date. Drop inactive accounts (no post in more than 30 days) and suspicious ones (engagement under 0.5% or wildly above, with many views but few comments).
+- `creator_snapshot(platform, handle)` gives real followers, median views, engagement rate, and last-post date. Drop inactive accounts (no post in more than 30 days; on X the tool only sees the most popular posts, so check recent activity with `x_search(only_handles=[…])` before calling an account inactive) and suspicious ones (engagement under 0.5% or wildly above, with many views but few comments).
 - Size bands: nano under 10k, micro 10k–100k, mid 100k–500k, macro above 500k.
 - Audience: `social_fetch("/v1/tiktok/user/audience", {"handle": …})` for demographics. Check that the audience is in the US.
 - **Stance on AI**: search their posts for AI mentions (`video_transcript` on relevant videos, or `social_fetch` keyword search) and read the comments (`social_comments`). Classify as pro / skeptical / worried / unaware, and include evidence links.

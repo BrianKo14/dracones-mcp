@@ -3,13 +3,15 @@
 Matching ignores case and punctuation, but everything returned is the source's own wording.
 A close match isn't enough: "61%" for "16%", or a dropped "not", barely moves a similarity
 score and reverses the meaning. So the words that differ are listed, and a difference in a
-number, a negation or a direction word (support/oppose, more/less) makes a quote `altered`.
+number (or its sign), a negation, a direction word (support/oppose, more/less) or a swapped
+content word (Democrats/Republicans) makes a quote `altered`.
 """
 
 from __future__ import annotations
 
 import re
 from bisect import bisect_right
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from difflib import SequenceMatcher
@@ -33,7 +35,16 @@ _DIRECTION = {
     "majority", "minority", "likely", "unlikely", "safe", "unsafe", "good", "bad", "better", "worse", "higher",
     "lower", "all", "some", "only", "always", "positive", "negative", "confident", "concerned", "unconcerned",
     "million", "billion", "trillion", "thousand", "hundred", "half", "third", "quarter", "double", "twice",
+    # Qualifiers: "may cause" isn't "will cause", "somewhat support" isn't "support".
+    "strongly", "somewhat", "very", "nearly", "almost", "slightly", "mostly", "many", "every", "any", "may", "might",
+    "could", "would", "should", "must", "will", "can", "if", "unless", "except",
 }
+# Words that can differ without changing who or what a sentence is about.
+_FUNCTION = set("the a an and or of to in on for with by from that this these those is are was were be been being it its "
+                "as at than then into about their there they them he she his her him i we you our your my who whom which "
+                "what when where while also just so but s t re ve ll d says said say has have had do does did".split())
+_SHORT = {"can't": "can not", "cant": "can not", "cannot": "can not", "won't": "will not", "wont": "will not",
+          "shan't": "shall not", "ain't": "is not"}
 
 _TOKEN_RE = re.compile(r"\d[\d,]*(?:\.\d+)?|%|[^\W_](?:[^\W_]|')*")
 
@@ -68,6 +79,11 @@ def tokenize(text: str) -> Tokens:
             t = "percent"
         elif t[0].isdigit():
             t = t.replace(",", "")
+            if (a := _minus_at(src, m.start())) is not None:  # "-12 points" isn't "12 points"
+                tens_open = False
+                words.append("-" + t)
+                spans.append((a, m.end()))
+                continue
         elif t in _TENS:
             words.append(str(_TENS[t]))
             spans.append(m.span())
@@ -86,16 +102,44 @@ def tokenize(text: str) -> Tokens:
     return Tokens(words, spans)
 
 
+def _minus_at(src: str, i: int) -> int | None:
+    """Where the minus sign of the number at src[i] is, or None. "18-29", "COVID-19" and
+    "Oct. 5 –8" are ranges and names, not negative numbers."""
+    j = i - 2 if i >= 2 and src[i - 1] == "$" else i - 1
+    if j < 0 or src[j] not in "-−–" or (j > 0 and src[j - 1] not in " \t\n([|:,;="):
+        return None
+    before = src[max(0, j - 4): j].rstrip()
+    return None if before and before[-1].isdigit() else j
+
+
 def norm(s: str) -> str:
     return tokenize(s).joined
 
 
 def is_number(w: str) -> bool:
-    return bool(re.fullmatch(r"\d+(?:\.\d+)?", w))
+    return bool(re.fullmatch(r"-?\d+(?:\.\d+)?", w))
 
 
 def is_negation(w: str) -> bool:
     return w in _NEGATIONS or w.endswith("n't")
+
+
+def _expand(words: list[str]) -> list[str]:
+    """Contractions written out, so "don't" and "do not" compare as the same words."""
+    out: list[str] = []
+    for w in words:
+        w = _SHORT.get(w, w)
+        w = re.sub(r"n't$", " not", w) if w.endswith("n't") else re.sub(r"'(re|ve|ll)$", lambda m: {
+            "re": " are", "ve": " have", "ll": " will"}[m[1]], w)
+        out += w.split()
+    return out
+
+
+def _swapped(mine: set[str], theirs: set[str]) -> bool:
+    """Each side has a content word the other lacks, and they aren't forms of one word."""
+    a, b = mine - _FUNCTION, theirs - _FUNCTION
+    a, b = ({w for w in x if not any(w[:5] == o[:5] or fuzz.ratio(w, o) >= 80 for o in y)} for x, y in ((a, b), (b, a)))
+    return bool(a and b)
 
 
 def _squash(s: str) -> str:
@@ -160,7 +204,7 @@ def _match_one(quote: str, src: Tokens, text: str) -> dict[str, Any]:
     for d in diffs:
         d.pop("_problem", None)
     verdict = ("exact" if not diffs and score >= 97 else
-               "altered" if problems and score >= 75 else
+               "altered" if problems and score >= 70 else
                "near_verbatim" if score >= 88 else
                "paraphrase_or_partial" if score >= 70 else
                "not_found")
@@ -191,8 +235,11 @@ def _fit(q: list[str], src: list[str], i: int, j: int) -> tuple[int, int]:
         return i, max(j, i + 1)
     first, last = blocks[0], blocks[-1]
     start = max(a, a + first.b - first.a)
-    end = min(b, a + last.b + last.size + (len(q) - last.a - last.size))
-    return start, max(end, start + 1)
+    end = max(min(b, a + last.b + last.size + (len(q) - last.a - last.size)), start + 1)
+    # A common word ("the") can line up with the wrong copy, so try the windows around this one.
+    want = " ".join(q)
+    near = [(x, y) for x in range(max(0, start - 2), start + 3) for y in range(end - 4, min(len(src), end + 4) + 1) if y > x]
+    return max(near, key=lambda w: (fuzz.ratio(want, " ".join(src[w[0]:w[1]])), -abs(w[0] - start) - abs(w[1] - end)))
 
 
 def _differences(q: Tokens, quote: str, src: Tokens, text: str, i: int, j: int) -> list[dict[str, Any]]:
@@ -208,10 +255,13 @@ def _differences(q: Tokens, quote: str, src: Tokens, text: str, i: int, j: int) 
             "quote": _squash(quote[q.spans[a1][0]: q.spans[a2 - 1][1]]) if a2 > a1 else "",
             "source": _squash(text[src.spans[i + b1][0]: src.spans[i + b2 - 1][1]]) if b2 > b1 else "",
         }
-        changed = set(mine) ^ set(theirs)
-        kind = ("a number" if any(is_number(w) for w in changed) else
+        long_mine, long_theirs = _expand(mine), _expand(theirs)
+        changed = set(long_mine) ^ set(long_theirs)
+        kind = (None if long_mine == long_theirs else
+                "a number" if any(is_number(w) for w in changed) else
                 "a negation" if any(is_negation(w) for w in changed) else
-                "the meaning" if changed & _DIRECTION else None)
+                "the meaning" if changed & _DIRECTION else
+                "a word" if _swapped(set(long_mine), set(long_theirs)) else None)
         if kind:
             d["_problem"] = (f"The quote changes {kind}: it has {d['quote'] or 'nothing'!r} where the source "
                              f"has {d['source'] or 'nothing'!r}.")
@@ -221,15 +271,101 @@ def _differences(q: Tokens, quote: str, src: Tokens, text: str, i: int, j: int) 
 
 # ---------------------------------------------------------------- claims: numbers
 _YEAR = re.compile(r"(?:19|20)\d\d")
+_SCALES = {"thousand": 1e3, "k": 1e3, "million": 1e6, "m": 1e6, "mn": 1e6, "billion": 1e9, "bn": 1e9, "b": 1e9,
+           "trillion": 1e12}
+# "[page 61]" (our own marker) and "Page 2 / 45" would make every small number look sourced.
+_PAGE_NO = re.compile(r"\[page \d+\]|\bpage\s+\d+(?:\s*(?:/|of)\s*\d+)?", re.IGNORECASE)
 
 
-def numbers_in(s: str) -> list[str]:
-    """Numbers worth checking in a statement: no bare "one", no years (dates are checked apart)."""
+@dataclass(frozen=True)
+class Quantity:
+    text: str  # as written, e.g. "1.2 million"
+    value: float
+    scale: float
+    decimals: int
+    unit: str  # percent | money | "" (a table cell rarely says)
+    negative: bool
+
+
+def quantities(s: str) -> list[Quantity]:
     toks = tokenize(s)
     out = []
-    for w, (a, b) in zip(toks.words, toks.spans):
-        if is_number(w) and w not in out and not _YEAR.fullmatch(w) and (s[a:b][0].isdigit() or float(w) >= 10):
-            out.append(w)
+    for i, (w, (a, b)) in enumerate(zip(toks.words, toks.spans)):
+        if not is_number(w):
+            continue
+        nxt = toks.words[i + 1] if i + 1 < len(toks.words) else ""
+        gap = toks.spans[i + 1][0] - b if nxt else 99
+        scale = _SCALES.get(nxt, 1.0) if (len(nxt) > 2 and gap <= 2) or gap == 0 else 1.0
+        end = toks.spans[i + 1][1] if scale != 1.0 or (nxt == "percent" and gap <= 1) else b
+        digits = w.lstrip("-")
+        out.append(Quantity(_squash(s[a:end]), float(digits) * scale, scale, len(digits.partition(".")[2]),
+                            "percent" if nxt in ("percent", "percentage", "pct") else
+                            "money" if a and s[a - 1] == "$" or s[a:b].startswith(("-$", "−$")) else "", w[0] == "-"))
+    return out
+
+
+def _worth_checking(q: Quantity) -> bool:
+    """No bare "one", and no years (dates are checked apart)."""
+    year = _YEAR.fullmatch(q.text) and not q.unit and q.scale == 1.0
+    return not year and (any(c.isdigit() for c in q.text) or q.value >= 10)
+
+
+def _shares(words: list[str]) -> dict[float, str]:
+    """Shares the source says in words, as percentages: "6 in 10" -> 60, "two-thirds" -> 67."""
+    out: dict[float, str] = {}
+    text = " ".join(words)
+    for m in re.finditer(r"\b(\d+) (?:in|out of) (?:every )?(\d+)\b", text):
+        if 0 < int(m[1]) < int(m[2]) <= 100:
+            out.setdefault(int(100 * int(m[1]) / int(m[2]) + 0.5), m[0])
+    for pat, v in ((r"2 thirds", 67), (r"(?:1|a) third", 33), (r"half", 50), (r"3 quarters", 75), (r"(?:1|a) quarter", 25)):
+        if m := re.search(rf"\b{pat}\b", text):
+            out.setdefault(v, m[0])
+    return out
+
+
+def _fits(q: Quantity, s: Quantity) -> bool:
+    return not q.unit or not s.unit or q.unit == s.unit
+
+
+def check_numbers(claim: str, text: str) -> dict[str, Any]:
+    """Each number of a claim: found in the source (same value and unit), a rounding of one,
+    the same share said in words, calculated from the claim's other numbers, or missing."""
+    text = _PAGE_NO.sub(lambda m: " " * len(m[0]), text)
+    have = quantities(text)
+    by_value: dict[float, list[Quantity]] = {}
+    for h in have:
+        by_value.setdefault(h.value, []).append(h)
+    shares: dict[float, str] | None = None
+    found: list[Quantity] = []
+    rest: list[Quantity] = []
+    out: dict[str, Any] = {"found": [], "missing": [], "rounded": {}, "restated": {}, "calculated": {}, "check_sign": {}}
+    for q in dict.fromkeys(q for q in quantities(claim) if _worth_checking(q)):
+        same = [h for h in by_value.get(q.value, []) if _fits(q, h)]
+        if same:
+            found.append(q)
+            out["found"].append(q.text)
+            if all(h.negative != q.negative for h in same):
+                out["check_sign"][q.text] = same[0].text
+            continue
+        near = next((h for h in have if h.value != q.value and _fits(q, h) and (h.decimals > q.decimals or q.scale > 1)
+                     and int(h.value / q.scale * 10**q.decimals + 0.5) == round(q.value / q.scale * 10**q.decimals)), None)
+        if near:
+            out["rounded"][q.text] = near.text
+            continue
+        if q.unit == "percent":
+            shares = _shares(tokenize(text).words) if shares is None else shares
+            if hit := shares.get(q.value) or (shares.get(67) if q.value == 66 else None):
+                out["restated"][q.text] = hit
+                continue
+        rest.append(q)
+    for q in rest:
+        pair = next(((a, b, op) for i, a in enumerate(found) for b in found[i + 1:] for op in "-+"
+                     if abs(abs(a.value - b.value if op == "-" else a.value + b.value) - q.value) < 1e-6), None)
+        if pair:
+            hi, lo = sorted(pair[:2], key=lambda x: -x.value)
+            out["calculated"][q.text] = f"{hi.text} {pair[2]} {lo.text}"
+        else:
+            out["missing"].append(q.text)
     return out
 
 
@@ -260,38 +396,65 @@ def passages(text: str, claim: str, k: int = 4, window: int = 700) -> list[dict[
     return [{"char_offset": c * step, "text": _squash(text[c * step: c * step + window])} for c in sorted(picked)]
 
 
-def check_numbers(claim: str, text: str) -> dict[str, list[str]]:
-    have = set(tokenize(text).words)
-    nums = numbers_in(claim)
-    return {"found": [n for n in nums if n in have], "missing": [n for n in nums if n not in have]}
-
-
 # ---------------------------------------------------------------- claims: who and when
+_TITLES = set("dr mr mrs ms miss prof professor sen senator rep representative congressman congresswoman president gov "
+              "governor ceo chief director secretary justice judge sir mayor chairman chair founder".split())
+_ORG_WORDS = set("center centre institute university college party group poll polls polling research foundation association "
+                 "company inc corp committee department agency council school times post news project initiative lab labs "
+                 "coalition alliance fund network society union".split())
+# Capitalized before a surname only because a sentence starts there: "But Doe said".
+_OPENERS = _FUNCTION | set("when if yet however today meanwhile instead still because although after before later".split())
+
+
 def check_speaker(speaker: str, text: str, quote_offset: int | None) -> dict[str, Any]:
     """Is the person (or organization) named near the quote, elsewhere, or not at all?"""
-    words = tokenize(speaker).words
+    src = text.replace("’", "'")
+    raw = re.findall(r"[^\W_][\w'&-]*", speaker.replace("’", "'").split(",")[0])
+    words = raw[next((i for i, w in enumerate(raw) if w.lower() not in _TITLES), 0):]
     if not words:
         return {"verdict": "no_name"}
-    full = re.compile(r"\W+".join(map(re.escape, words)), re.IGNORECASE)
-    last = re.compile(rf"\b{re.escape(words[-1])}\b", re.IGNORECASE)
-    src = text.replace("’", "'")
-
-    def near(rx: re.Pattern[str]) -> re.Match[str] | None:
-        if quote_offset is None:
-            return None
-        a = max(0, quote_offset - 800)
-        return next(iter(sorted(rx.finditer(src, a, quote_offset + 1200),
-                                key=lambda m: abs(m.start() - quote_offset))), None)
-
-    hit = near(full) or near(last)
-    if hit:
-        return {"verdict": "named_near_quote", "snippet": _around(text, hit.start(), hit.end()),
+    org = len(words) > 1 and any(w.lower() in _ORG_WORDS | {"for", "of"} for w in words)
+    gap = r"\W+" if org else r"\W+(?:[\w'-]+\W+)?"  # a person's middle name or initial may be there or not
+    ends = words if org or len(words) < 3 else [words[0], words[-1]]
+    full = re.compile(r"\b" + gap.join(map(re.escape, ends)) + r"\b", re.IGNORECASE)
+    hits = [m.span() for m in full.finditer(src)]
+    others: Counter[str] = Counter()
+    if org:
+        if words[-1].lower() in _ORG_WORDS and words[0].lower() not in _ORG_WORDS | _FUNCTION:  # "Pew" for Pew Research Center
+            hits += [m.span() for m in re.finditer(rf"\b{re.escape(words[0])}\b", src)]
+        initials = "".join(w[0] for w in words if w[0].isupper() or w.isupper())
+        if len(initials) >= 3:
+            hits += [m.span() for m in re.finditer(rf"\b{initials}\b", src)]
+    elif len(words) > 1:
+        first = words[0].lower()
+        bare = []
+        for m in re.finditer(rf"\b{re.escape(words[-1])}\b", src, re.IGNORECASE):
+            p = re.search(r"([^\W\d_][\w'-]*)\.?\s+(?:[A-Z]\.\s+)?$", src[max(0, m.start() - 40): m.start()])
+            before = p[1] if p else ""
+            low = before.lower()
+            if not before[:1].isupper() or low in _TITLES | _OPENERS:
+                bare.append(m.span())
+            elif low[:3] == first[:3] or (min(len(low), len(first)) == 1 and low[0] == first[0]):  # Sam/Samuel, J./Jane
+                hits.append(m.span())
+            else:
+                others[f"{before} {m[0]}"] += 1
+        if hits or not others:  # "Doe said" is about the full name used elsewhere, or the only Doe there is
+            hits += bare
+        else:
+            name = others.most_common(1)[0][0]
+            return {"verdict": "different_person_in_source", "source_names": name,
+                    "note": f"The source has {name!r}, not {' '.join(words)!r}. Check the name before crediting anyone."}
+    if not hits:
+        return {"verdict": "not_named_in_source", "note": "The source doesn't mention this name. Don't attribute it."}
+    if quote_offset is None:
+        a, b = min(hits)
+        return {"verdict": "named_in_source", "snippet": _around(text, a, b), "note": ""}
+    a, b = min(hits, key=lambda h: abs(h[0] - quote_offset))
+    if quote_offset - 800 <= a <= quote_offset + 1200:
+        return {"verdict": "named_near_quote", "snippet": _around(text, a, b),
                 "note": "Read the snippet: being named nearby doesn't prove they said it."}
-    if hit := full.search(src) or last.search(src):
-        return {"verdict": "named_elsewhere_in_source" if quote_offset is not None else "named_in_source",
-                "snippet": _around(text, hit.start(), hit.end()),
-                "note": "Check who the source credits with these words." if quote_offset is not None else ""}
-    return {"verdict": "not_named_in_source", "note": "The source doesn't mention this name. Don't attribute it."}
+    return {"verdict": "named_elsewhere_in_source", "snippet": _around(text, a, b),
+            "note": "Check who the source credits with these words."}
 
 
 def _around(text: str, a: int, b: int, n: int = 160) -> str:
@@ -300,6 +463,8 @@ def _around(text: str, a: int, b: int, n: int = 160) -> str:
 
 _MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
            "november", "december"]
+# Exact names and abbreviations: "declined 8 points" isn't December 8.
+_MONTH_RE = [rf"\b(?:{m}|{m[:3]}|{m[:4]})\b\.?" for m in _MONTHS]
 
 
 def parse_date(s: str) -> tuple[int | None, int | None, int | None]:
@@ -311,7 +476,7 @@ def parse_date(s: str) -> tuple[int | None, int | None, int | None]:
         y = int(m[3])
         return y + 2000 if y < 100 else y, int(m[1]), int(m[2])
     year = int(m[0]) if (m := _YEAR.search(s)) else None
-    month = next((i + 1 for i, name in enumerate(_MONTHS) if re.search(rf"\b{name[:3]}[a-z]*\b", s)), None)
+    month = next((i + 1 for i, rx in enumerate(_MONTH_RE) if re.search(rx, s)), None)
     rest = _YEAR.sub("", s)
     day = int(m[1]) if month and (m := re.search(r"\b(\d{1,2})(?:st|nd|rd|th)?\b", rest)) else None
     return year, month, day
@@ -325,28 +490,52 @@ def check_date(date: str, text: str, published: str | None) -> dict[str, Any]:
         py, pm, pd = parse_date(published)
         if py == y and (mo is None or pm is None or pm == mo) and (d is None or pd is None or pd == d):
             return {"verdict": "matches_published_date", "published": published}
-    pats: list[str] = []
-    if mo:
-        name = f"{_MONTHS[mo - 1][:3]}[a-z]*\\.?"
-        yy = f"(?:,?\\s+{y})?" if y else ""
-        if d:
-            pats += [rf"\b{name}\s+{d}(?:st|nd|rd|th)?\b{yy}", rf"\b{d}(?:st|nd|rd|th)?\s+{name}{yy}",
-                     # field dates: "October 5-9", "Sept 28 – Oct 2"
-                     rf"\b{name}\s+\d{{1,2}}\s*[-–—]\s*{d}\b{yy}", rf"\b{name}\s+{d}\s*[-–—]"]
-            if y:
-                pats += [rf"\b{y}-{mo:02d}-{d:02d}\b", rf"\b0?{mo}/0?{d}/(?:{y}|{y % 100:02d})\b"]
-        elif y:
-            pats += [rf"\b{name}(?:\s+\d{{1,2}}(?:\s*[-–—]\s*\d{{1,2}})?)?,?\s+{y}\b", rf"\b{y}-{mo:02d}\b"]
-        else:
-            pats.append(rf"\b{name}\b")
-    elif y:
-        pats.append(rf"\b{y}\b")
-    m = re.search("|".join(pats), text, re.IGNORECASE)
-    out: dict[str, Any] = ({"verdict": "date_in_source", "snippet": _around(text, m.start(), m.end())} if m else
-                           {"verdict": "date_not_in_source"})
+    found = _find_day(y, mo, d, text) if mo and d else _find_month(y, mo, text)
+    if found["verdict"] == "date_in_source_without_year" and published and parse_date(published)[0] == y:
+        found = {"verdict": "date_in_source", "snippet": found["snippet"]}  # news stories leave out the current year
     if published:
-        out["published"] = published
-    return out
+        found["published"] = published
+    return found
+
+
+def _find_month(y: int | None, mo: int | None, text: str) -> dict[str, Any]:
+    if mo and y:
+        rx = rf"{_MONTH_RE[mo - 1]}(?:\s+\d{{1,2}}(?:st|nd|rd|th)?(?:\s*[-–—]\s*\d{{1,2}})?)?,?\s+{y}\b|\b{y}-{mo:02d}\b"
+    else:
+        rx = _MONTH_RE[mo - 1] if mo else rf"\b{y}\b"
+    m = re.search(rx, text, re.IGNORECASE)
+    return ({"verdict": "date_in_source", "snippet": _around(text, m.start(), m.end())} if m
+            else {"verdict": "date_not_in_source"})
+
+
+def _find_day(y: int | None, mo: int, d: int, text: str) -> dict[str, Any]:
+    """A day in the text, with the right year next to it. Field dates count: "October 5-9"."""
+    if y and (m := re.search(rf"\b{y}-{mo:02d}-{d:02d}|\b0?{mo}/0?{d}/(?:{y}|{y % 100:02d})\b", text)):
+        return {"verdict": "date_in_source", "snippet": _around(text, m.start(), m.end())}
+    name, day = _MONTH_RE[mo - 1], r"(\d{1,2})(?:st|nd|rd|th)?\b"
+    rx = re.compile(rf"{name}\s+{day}(?:\s*[-–—]\s*{day})?|\b{day}\s+(?:of\s+)?{name}", re.IGNORECASE)
+    best: tuple[int, dict[str, Any]] = (0, {"verdict": "date_not_in_source"})
+    for m in rx.finditer(text):
+        a, b = int(m[1] or m[3]), int(m[2] or 0)
+        inside = b and a < d < b
+        if d not in (a, b) and not inside:
+            continue
+        after = re.match(r"(?:\s*[-–—]\s*[A-Za-z]{3,9}\.?\s+\d{1,2})?,?\s+((?:19|20)\d\d)\b", text[m.end(): m.end() + 30])
+        snippet = _around(text, m.start(), m.end())
+        if y and after and int(after[1]) != y:
+            rank, got = 1, {"verdict": "different_year_in_source", "snippet": snippet,
+                            "note": f"The source gives this day in {after[1]}, not {y}."}
+        elif y and not after:
+            rank, got = 2, {"verdict": "date_in_source_without_year", "snippet": snippet,
+                            "note": f"The source gives the day but not the year here. Make sure it's {y}."}
+        elif inside:
+            rank, got = 3, {"verdict": "inside_a_date_range", "snippet": snippet,
+                            "note": "The source gives a range of days. Give the range."}
+        else:
+            return {"verdict": "date_in_source", "snippet": snippet}
+        if rank > best[0]:
+            best = (rank, got)
+    return best[1]
 
 
 # ---------------------------------------------------------------- where in the document

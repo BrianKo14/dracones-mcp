@@ -371,6 +371,42 @@
   search:
     - {method: listing}
     - {method: wordpress, base: https://langerresearch.com, strict: true}
+- id: prri
+  name: PRRI (Public Religion Research Institute)
+  url: https://prri.org
+  kind: polling
+  topics: [public-opinion, probability-panel, religion, culture, demographics]
+  access: org_search(sources=["prri"]), fetch_page
+  notes: Large probability-panel surveys (Ipsos KnowledgePanel) on religion, values and politics, incl. how religious Americans see AI. Good for faith audiences.
+  search:
+    - {method: wordpress}
+- id: cygnal
+  name: Cygnal
+  url: https://www.cygn.al
+  kind: polling
+  topics: [public-opinion, politics, republicans, ai-regulation, data-centers]
+  access: org_search(sources=["cygnal"]), fetch_page
+  notes: Republican polling firm. Monthly national voter polls, incl. AI and data centers. Many hits are press mentions, so open the linked poll.
+  search:
+    - {method: wordpress}
+- id: public-first
+  name: Public First
+  url: https://www.publicfirst.co
+  kind: polling
+  topics: [public-opinion, ai-risk, ai-regulation, international]
+  access: org_search(sources=["public-first"]), fetch_page
+  notes: UK and US polls, incl. AI risk and regulation (often for tech companies and think tanks, so note who paid). Check the country of each poll.
+  search:
+    - {method: wordpress, host_rewrite: {"https://old.publicfirst.co.uk": "https://www.publicfirst.co"}}
+- id: more-in-common
+  name: More in Common US
+  url: https://moreincommonus.com
+  kind: polling
+  topics: [public-opinion, audience-segmentation, values, polarization]
+  access: org_search(sources=["more-in-common"]), fetch_page
+  notes: The "Hidden Tribes" study is a values-based segmentation of Americans, useful for picking target audiences. Also polls on what they agree on, incl. mixed feelings about AI.
+  search:
+    - {method: wordpress}
 - id: morning-consult
   name: Morning Consult
   url: https://morningconsult.com
@@ -561,13 +597,6 @@
   topics: [analogous-campaigns, campaign-evaluation, youth]
   access: fetch_page, papers_search
   notes: Among the best-evaluated scaled public-health campaigns. CDC "Tips From Former Smokers" is another.
-- id: more-in-common
-  name: More in Common (US)
-  url: https://www.moreincommonus.com
-  kind: research
-  topics: [audience-segmentation, polarization, values]
-  access: fetch_page
-  notes: The "Hidden Tribes" study is a values-based segmentation of Americans, useful for picking target audiences.
 - id: analyst-institute
   name: Analyst Institute
   url: https://analystinstitute.org

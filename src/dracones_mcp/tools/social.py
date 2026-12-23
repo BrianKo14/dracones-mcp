@@ -154,6 +154,7 @@ async def _snapshot(platform: str, handle: str) -> dict[str, Any]:
     h = handle.lstrip("@")
     posts: list[dict[str, Any]] = []
     prof: dict[str, Any] = {}
+    popular_only = False
     if platform == "tiktok":
         p = await sc_get("/v1/tiktok/profile", {"handle": h})
         u, s = p.get("user") or {}, p.get("stats") or {}
@@ -199,8 +200,10 @@ async def _snapshot(platform: str, handle: str) -> dict[str, Any]:
         prof = {"name": lg.get("name"), "handle": lg.get("screen_name"), "bio": lg.get("description"),
                 "followers": lg.get("followers_count"), "posts": lg.get("statuses_count"),
                 "verified": p.get("is_blue_verified"), "url": f"https://x.com/{h}"}
+        # This endpoint returns about 100 of the account's most popular posts, in no time order.
+        popular_only = True
         v = await sc_get("/v1/twitter/user-tweets", {"handle": h, "trim": "true"})
-        for it in (v.get("tweets") or [])[:20]:
+        for it in v.get("tweets") or []:
             l2 = it.get("legacy") or {}
             posts.append({"date": _iso(l2.get("created_at")), "text": (l2.get("full_text") or "")[:200],
                           "views": _num(_dig(it, "views.count")), "likes": l2.get("favorite_count"),
@@ -216,18 +219,25 @@ async def _snapshot(platform: str, handle: str) -> dict[str, Any]:
     # per-post engagement (likes + comments) for posts that report likes
     med_eng = _median([p_["likes"] + (p_.get("comments") or 0) for p_ in posts
                        if isinstance(p_.get("likes"), (int, float))])
-    dates = sorted([p_["date"] for p_ in posts if p_.get("date") and p_["date"][:2] == "20"], reverse=True)
+    dates = sorted([p_["date"] for p_ in posts if re.match(r"20\d\d-\d\d-\d\d", p_.get("date") or "")], reverse=True)
     metrics = {
-        "recent_posts_analyzed": len(posts),
+        ("popular_posts_analyzed" if popular_only else "recent_posts_analyzed"): len(posts),
         "median_views": _median(views),
         "median_likes": _median(likes),
         "median_comments": _median(comments),
         "engagement_rate_by_followers_pct": round(100 * med_eng / followers, 2)
         if med_eng is not None and isinstance(followers, (int, float)) and followers else None,
-        "last_post": dates[0] if dates else None,
+        ("last_post_seen" if popular_only else "last_post"): dates[0] if dates else None,
         "oldest_in_sample": dates[-1] if dates else None,
     }
-    return {"platform": platform, "profile": prof, "metrics": metrics, "recent_posts": posts[:12]}
+    if not popular_only:
+        return {"platform": platform, "profile": prof, "metrics": metrics, "recent_posts": posts[:12]}
+    posts.sort(key=lambda p_: p_.get("date") or "", reverse=True)
+    return {"platform": platform, "profile": prof, "metrics": metrics, "popular_posts": posts[:12],
+            "note": ("X only gives this account's most popular posts, not its latest. So it may have posted after "
+                     "last_post_seen, and the medians and engagement rate are higher than for a typical post. Don't call the "
+                     f"account inactive or compare these numbers with other platforms. For recent activity: x_search("
+                     f"request='latest posts', only_handles=['{h}'], from_date=…).")}
 
 
 # ---------------------------------------------------------------- x_search

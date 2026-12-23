@@ -6,6 +6,7 @@ import contextlib
 import re
 import sys
 from typing import Any, Iterator
+from urllib.parse import urljoin
 
 from markdownify import markdownify
 from selectolax.lexbor import LexborHTMLParser as HTMLParser
@@ -81,10 +82,14 @@ def read_html(html: str, base_url: str = "") -> dict[str, Any]:
     for sel in ("script", "style", "noscript", "nav", "footer", "header", "aside", "form"):
         for node in tree.css(sel):
             node.decompose()
+    for a in tree.css("a[href]"):  # a relative link is useless to somebody who reads only this text
+        if base_url and not (a.attributes.get("href") or "").startswith(("#", "mailto:", "javascript:", "tel:")):
+            with contextlib.suppress(ValueError):
+                a.attrs["href"] = urljoin(base_url, (a.attributes.get("href") or "").strip())
     main = tree.css_first("article") or tree.css_first("main") or tree.body
     if main is not None and tree.body is not None and len(main.text(strip=True)) < 300:
         main = tree.body  # a teaser card or an empty shell, not the page's content
-    visuals = page_parts.mark_visuals(main, base_url) if main is not None else []
+    visuals = page_parts.mark_visuals(main, base_url, title) if main is not None else []
     visuals += page_parts.scripted_charts(html, visuals)
     for node in tree.css("svg, iframe, canvas"):
         node.decompose()

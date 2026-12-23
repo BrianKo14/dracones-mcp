@@ -36,6 +36,7 @@ class State:
     reads: list[dict[str, str]] = field(default_factory=list)
     documents: dict[str, dict[str, Any]] = field(default_factory=dict)
     opened: set[str] = field(default_factory=set)
+    refused: set[str] = field(default_factory=set)  # tried, and the site or the file said no
     topics: list[str] = field(default_factory=list)
     done: dict[str, str] = field(default_factory=dict)  # topic -> how the model answered it
     web_searches: list[str] = field(default_factory=list)
@@ -71,6 +72,8 @@ def record(session: str, tool: str, args: dict[str, Any], structured: Any, faile
     st = state(session)
     st.calls[tool] = st.calls.get(tool, 0) + 1
     if failed:
+        if tool in READ_TOOLS and (ref := str(args.get("url") or "")):
+            st.refused.add(_key(ref))
         return
     if tool in SEARCH_TOOLS and args.get(SEARCH_TOOLS[tool]):
         titles = []
@@ -101,7 +104,10 @@ def unread_documents(session: str, limit: int = 15) -> list[dict[str, Any]]:
     """Toplines, crosstabs and full reports that pages linked to and nobody opened."""
     st = state(session)
     rows = [d for k, d in st.documents.items() if k not in st.opened and d.get("weight", STRONG) >= STRONG]
-    return [{k: d.get(k) for k in ("what", "label", "url", "found_on")} for d in rows[:limit]]
+    rows.sort(key=lambda d: _key(d["url"]) in st.refused)
+    return [{k: d.get(k) for k in ("what", "label", "url", "found_on")}
+            | ({"tried": "couldn't be opened. Look for another copy with your own web search, or request_human"}
+               if _key(d["url"]) in st.refused else {}) for d in rows[:limit]]
 
 
 # ---------------------------------------------------------------- topics
@@ -162,6 +168,39 @@ def reminder(session: str) -> dict[str, Any]:
     empty = [r["topic"] for r in topic_status(session) if r["status"] == "empty"]
     if empty:
         out["topics_still_empty"] = empty
-    if unread := unread_documents(session, 5):
+    if unread := [d for d in unread_documents(session, 15) if "tried" not in d][:5]:
         out["unread_primary_documents"] = [f"{d['what']}: {d['url']}" for d in unread]
+    st = state(session)
+    if not st.topics and len(st.searches) >= 2:  # the middleware counts this search after we return
+        out["coverage_tip"] = ("Several searches and no topic list yet. Call research_coverage(topics=[…]) with the parts "
+                               "a complete answer needs, so that gaps show. Starting points: "
+                               + "; ".join(starter_topics(" ".join(s["query"] for s in st.searches[-4:]))) + ".")
     return out
+
+
+# What a complete answer usually covers, by kind of question. Hints to adapt, not a template.
+_STARTERS = [
+    (r"poll|survey|opinion|voter|support|approv|attitude|public", [
+        "overall support and opposition", "how it changed over time", "party and ideology", "age, gender, education, race",
+        "intensity and salience (does it move votes?)", "question wording effects", "polls that disagree"]),
+    (r"messag|persua|fram|campaign|ad\b|ads\b|narrativ", [
+        "message tests with effect sizes", "which audiences move", "backfire and null results", "how long effects last",
+        "who the best messengers are", "what the other side says"]),
+    (r"bill|law|legislat|regulat|congress|senate|policy|act\b", [
+        "what the text says", "status and dates", "sponsors and opponents", "public support", "industry position",
+        "state versus federal"]),
+    (r"news|coverage|media|press|journalis", [
+        "biggest stories and dates", "left, right and local outlets", "who gets quoted", "broadcast and podcasts",
+        "how framing changed"]),
+    (r"influencer|creator|tiktok|instagram|youtube|podcast", [
+        "who reaches this audience", "their recent activity", "what they've said on the topic", "engagement, not just followers",
+        "risks and past controversies"]),
+]
+
+
+def starter_topics(question: str) -> list[str]:
+    for rx, topics in _STARTERS:
+        if re.search(rx, question.lower()):
+            return topics
+    return ["the main finding", "the best evidence against it", "differences between groups", "change over time",
+            "newest data"]

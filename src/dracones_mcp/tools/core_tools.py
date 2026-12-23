@@ -14,11 +14,14 @@ from typing import Annotated, Any, Literal
 import yaml
 from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError
+from fastmcp.tools.base import ToolResult
+from fastmcp.utilities.types import Image
+from mcp_types import TextContent
 from pydantic import BaseModel, BeforeValidator, Field
 from rapidfuzz import fuzz
 
 from dracones_mcp.config import get_settings
-from dracones_mcp.core import coverage, http, page_parts, pdf, quotes, recency
+from dracones_mcp.core import coverage, http, page_parts, pdf, pictures, quotes, recency
 from dracones_mcp.core.cost import register_cost
 from dracones_mcp.core.documents import pdf_bytes, read_document
 from dracones_mcp.core.human import Pending, ask_human
@@ -168,11 +171,15 @@ def describe_gaps(doc: dict[str, Any], url: str) -> dict[str, Any]:
         if refs:
             tips.append(f"The text points to pictures for its numbers ({', '.join(refs[:5])}).")
         if doc.get("visual_pages"):
-            tips.append(f"PDF page(s) {_page_ranges(doc['visual_pages'][:40])} are mostly charts or images.")
+            shown = _page_ranges(doc["visual_pages"][:40])
+            tips.append(f"PDF page(s) {shown} are mostly charts or images: look=true with pages='N' shows them to you.")
         if any(page_parts.datawrapper_id(v["url"]) for v in charts):
             tips.append("fetch_page on a datawrapper.dwcdn.net url returns that chart's data.")
-        tips.append("If a number you need is only in a chart, open its url in a browser (or request_human). "
-                    "Never estimate it.")
+        if any(v["kind"] == "chart" and not page_parts.datawrapper_id(v["url"]) for v in charts):
+            tips.append("fetch_page on a chart image's url shows you the picture, so you can read its printed numbers.")
+        if any(v["kind"] == "embed" for v in charts):
+            tips.append("Interactive embeds need a browser (or request_human).")
+        tips.append("Only use numbers printed on a chart. Never estimate one from a bar or a line.")
         out["visuals_note"] = " ".join(tips)
     if doc.get("table_pages"):
         first = doc["table_pages"][:5]
@@ -184,6 +191,18 @@ def describe_gaps(doc: dict[str, Any], url: str) -> dict[str, Any]:
     if doc.get("leads"):
         out["primary_documents"] = doc["leads"]
     return out
+
+
+def show_pictures(info: dict[str, Any], shots: list[tuple[bytes, str]]) -> ToolResult:
+    """A result with pictures the model can see."""
+    text = json.dumps(info, ensure_ascii=False)
+    return ToolResult(content=[TextContent(type="text", text=text),
+                               *[Image(data=data, format=fmt).to_image_content() for data, fmt in shots]],
+                      structured_content=info)
+
+
+_READ_PICTURE = ("Read only the numbers and labels printed on it, never estimate from bar lengths. verify_quote can't check "
+                 "a picture, so say in the answer that the number was read from a chart, and link it.")
 
 
 def next_step(docs: list[dict[str, Any]]) -> str | None:
@@ -355,6 +374,9 @@ async def check_statement(claim: str, text: str, source_id: str) -> dict[str, An
     near = quotes.passages(text, claim)
     pages = quotes.locate([(m.start(), int(m.group(1))) for m in _PAGE_RE.finditer(text)])
     out: dict[str, Any] = {"numbers_found": nums["found"], "numbers_not_in_source": nums["missing"],
+                           **{name: nums[k] for name, k in (("rounded_from", "rounded"), ("said_in_words", "restated"),
+                                                            ("calculated_from", "calculated"),
+                                                            ("source_has_other_sign", "check_sign")) if nums[k]},
                            "passages": [{**({"page": pages(p["char_offset"])} if pages(p["char_offset"]) else {}), **p}
                                         for p in near]}
     if not near:
@@ -368,7 +390,7 @@ async def check_statement(claim: str, text: str, source_id: str) -> dict[str, An
         out["reason"] = "No checker model here: compare the claim with the passages yourself."
     if nums["missing"]:
         verdict = "number_not_in_source"
-        out["reason"] = (f"{', '.join(nums['missing'])} doesn't appear in the source text. If you calculated it, say so; "
+        out["reason"] = (f"{', '.join(nums['missing'])} doesn't appear in the source text with this unit. If you calculated it, say so; "
                          "if it's in a chart, check the chart; otherwise it's wrong.")
     elif nums["found"] and verdict == "read_the_passages":
         out["reason"] += " The numbers do appear in the source, but maybe about something else."
@@ -454,14 +476,22 @@ def register(mcp: FastMCP) -> None:
             bool, "PDF only: return the tables as rows and columns (blank cells stay blank). Use it for poll "
             "toplines and crosstabs, with pages=...",
         ] = False,
-    ) -> dict[str, Any]:
+        look: Annotated[
+            bool, f"PDF only: show the pages as pictures, for charts (with pages=..., up to {pictures.MAX_PAGES})",
+        ] = False,
+    ) -> dict[str, Any] | ToolResult:
         """Read a web page, PDF, spreadsheet (xlsx/csv, Google Sheets) or Datawrapper chart as
-        text. Also reports what the text leaves out: charts it can't show (with their links), PDF
-        pages with tables, and the primary documents the page links to (toplines, crosstabs, full
-        reports): open those before citing the page's numbers. With find=..., returns only the
-        matching passages (with PDF page numbers), then read around one with offset. EA Forum and
-        LessWrong pages work. Reports bot walls or login walls instead of bypassing them."""
-        doc = await read_document(url)
+        text, or look at a chart image. Also reports what the text leaves out: charts (open their
+        url here to see them), PDF pages with tables, and the primary documents the page links to
+        (toplines, crosstabs, full reports): open those before citing the page's numbers. With
+        find=..., returns only the matching passages (with PDF page numbers), then read around one
+        with offset. EA Forum and LessWrong pages work. Reports bot walls or login walls instead
+        of bypassing them."""
+        try:
+            doc = await read_document(url)
+        except pictures.ImageFile as e:
+            shot = await asyncio.to_thread(pictures.from_image, e.content, url)
+            return show_pictures({"url": url, "kind": "image", "note": _READ_PICTURE}, [shot])
         text = doc["text"]
         is_pdf = doc["kind"] == "pdf"
         out: dict[str, Any] = {"url": url, "title": doc["title"], "total_chars": len(text)}
@@ -472,15 +502,25 @@ def register(mcp: FastMCP) -> None:
         if is_pdf:
             out["pages"] = doc["pages"]
 
-        if (pages or tables) and not is_pdf:
-            raise ToolError("pages= and tables= only work on PDFs. This is "
-                            f"{'a web page: its tables are already in the text' if doc['kind'] == 'html' else 'not one'}.")
+        if (pages or tables or look) and not is_pdf:
+            raise ToolError("pages=, tables= and look= only work on PDFs. This is "
+                            + ("a web page: its tables are already in the text, and each chart in charts_not_shown has "
+                               "its own url to open." if doc["kind"] == "html" else "not one."))
         try:
             asked = pdf.parse_pages(pages, doc["pages"]) if pages else []
         except ValueError as e:
             raise ToolError(str(e)) from None
         if pages and not asked:
             raise ToolError(f"No such pages: the PDF has {doc['pages']}.")
+        if look:
+            wanted = asked or doc.get("visual_pages") or []
+            if not wanted:
+                raise ToolError("Say which pages to show, with pages='4'.")
+            shots = await asyncio.to_thread(pictures.from_pdf, await pdf_bytes(doc["url"]), wanted[: pictures.MAX_PAGES])
+            out.update({"showing_pages": _page_ranges([n for n, _, _ in shots]), "note": _READ_PICTURE})
+            if rest := wanted[pictures.MAX_PAGES:]:
+                out["more_pages"] = _page_ranges(rest)
+            return show_pictures(out, [(data, fmt) for _, data, fmt in shots])
         if tables:
             wanted = asked or doc.get("table_pages") or []
             if not wanted:
@@ -548,7 +588,7 @@ def register(mcp: FastMCP) -> None:
         who said it, and when. Use it on every quote and every key number, date and attribution.
         Copy `matched_text`: it's the source's exact wording.
         Quote verdicts: exact; near_verbatim (small word differences, listed); altered (a number,
-        negation or direction word differs, see `problems`: don't use it); paraphrase_or_partial;
+        negation, group or key word differs, see `problems`: don't use it); paraphrase_or_partial;
         not_found. Read any `warning`. claim_check verdicts: supports, partially, contradicts,
         not_addressed, number_not_in_source, read_the_passages."""
         if not (url or text):
@@ -709,14 +749,19 @@ def register(mcp: FastMCP) -> None:
             never.insert(0, "your own web search: the whole web, which none of these tools cover")
         steps = []
         if not st.topics:
-            steps.append("Set topics=[…]: what must a complete answer cover?")
+            asked = " ".join(q["query"] for q in st.searches[-4:])
+            steps.append("Set topics=[…]: what must a complete answer cover? Starting points to adapt: "
+                         + "; ".join(coverage.starter_topics(asked)) + ".")
         if empty:
             steps.append(f"Search the empty topics: {', '.join(empty)}.")
         if unread:
-            steps.append("Open the unread primary documents with fetch_page.")
+            steps.append("Open the unread primary documents with fetch_page. For any marked `tried`, look for another "
+                         "copy with your own web search, and say so in the answer if you never got to read it.")
         if not st.web_searches:
             steps.append("If you have a web search tool, use it now and report it in web_searches.")
-        steps.append("In the answer, say where you looked, what you didn't try, and which topics came up empty.")
+        steps.append("In the answer, say where you looked, what you didn't try, and which topics came up empty. Give every "
+                     "relevant finding with its numbers, wording, date, sample and link: these are working documents, so "
+                     "complete beats short.")
         return {
             "topics": rows, "topics_still_empty": empty,
             "searched": [{k: v for k, v in q.items() if not k.startswith("_")} for q in st.searches[-30:]],

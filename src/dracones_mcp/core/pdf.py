@@ -124,6 +124,10 @@ def looks_tabular(text: str) -> bool:
     return nums >= 8 and nums / len(words) >= 0.12
 
 
+# Zero-width spaces and soft hyphens inside words ("Inde\u200bpendent") break search and quotes.
+_INVISIBLE = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u2060\ufeff\u00ad"))
+
+
 def extract(data: bytes) -> dict[str, Any]:
     """{title, date, pages: [text], table_pages, visual_pages}. Page numbers are 1-based.
     CPU-bound: call it through asyncio.to_thread."""
@@ -138,7 +142,7 @@ def extract(data: bytes) -> dict[str, Any]:
             raw = ""
             unreadable.append(i + 1)
         # NFKC turns ligatures ("ﬁ" -> "fi") back into letters, so searching "benefits" works.
-        text = unicodedata.normalize("NFKC", raw)
+        text = unicodedata.normalize("NFKC", raw).translate(_INVISIBLE)
         pages.append(text)
         if looks_tabular(text):
             table_pages.append(i + 1)
@@ -196,7 +200,7 @@ def _lines(page: Any) -> list[list[dict[str, Any]]]:
     """Words of a page grouped into visual lines, left to right."""
     from pdfplumber.utils import extract_words
 
-    chars, leaders = _drop_leaders(page.chars)
+    chars, leaders = _drop_leaders([c for c in page.chars if (c.get("text") or " ").translate(_INVISIBLE)])
     words = extract_words(chars, x_tolerance_ratio=0.2, y_tolerance=2)
     for a, b, y in leaders:
         for w in words:
@@ -318,7 +322,7 @@ def _header(above: list[list[dict[str, Any]]], cols: list[tuple[float, float]], 
 
 
 def _cell_text(t: str | None) -> str:
-    t = re.sub(r"(?<=[a-z])-\n(?=[a-z])", "", t or "")  # "Some-\nwhat" -> "Somewhat"
+    t = re.sub(r"(?<=[a-z])-\n(?=[a-z])", "", (t or "").translate(_INVISIBLE))  # "Some-\nwhat" -> "Somewhat"
     return re.sub(r"\s+", " ", t).strip()
 
 
@@ -332,13 +336,18 @@ def _ruled_tables(page: Any) -> tuple[list[dict[str, Any]], list[tuple[float, fl
         filled = sum(1 for r in grid for c in r if c)
         if filled < 0.4 * len(grid) * len(grid[0]):
             continue
+        # A first row with a single cell across the table is its title (Pew puts the question there).
+        title = ""
+        while len(grid) > 2 and sum(1 for c in grid[0] if _cell_text(c)) == 1:
+            title = " ".join([title, *map(_cell_text, grid[0])]).strip()
+            grid = grid[1:]
         rows, above = [], [""] * len(grid[0])
         for r in grid[1:]:
             # None = part of a cell merged with the one above (a label shared by several rows)
             row = [above[i] if c is None and i < 2 else _cell_text(c) for i, c in enumerate(r)]
             above = row
             rows.append(row)
-        out.append({"top": t.bbox[1], "title": "", "columns": [_cell_text(c) for c in grid[0]], "rows": rows})
+        out.append({"top": t.bbox[1], "title": title[-900:], "columns": [_cell_text(c) for c in grid[0]], "rows": rows})
         boxes.append(t.bbox)
     return out, boxes
 
@@ -351,12 +360,15 @@ def tables_on_page(page: Any) -> list[dict[str, Any]]:
     for t, box in zip(ruled, boxes):  # the question sits right above the table
         near = [ln for ln in raw if box[1] - 90 < ln[0]["bottom"] <= box[1] + 1
                 and not any(b[1] <= ln[0]["top"] <= b[3] for b in boxes)]
-        t["title"] = " ".join(w["text"] for ln in near for w in ln)[-400:]
+        t["title"] = t["title"] or " ".join(w["text"] for ln in near for w in ln)[-400:]
     if boxes:
         raw = [ln for ln in raw if not any(b[1] - 1 <= (ln[0]["top"] + ln[0]["bottom"]) / 2 <= b[3] + 1 for b in boxes)]
     found = ruled + _aligned_tables(raw)
     found.sort(key=lambda t: t["top"])
     return [{k: v for k, v in t.items() if k != "top"} for t in found]
+
+
+_QUESTION_TAG = re.compile(r"\[?(?:Q?\d+[A-Za-z]?|[A-Z][A-Z0-9_]{2,})[.:)\]]\s")  # "Q12. ", "PTYID. "
 
 
 def _aligned_tables(raw: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
@@ -365,6 +377,86 @@ def _aligned_tables(raw: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
     for ln in lines:
         for c in ln:
             c["value"] = _is_value(c["text"])
+    out: list[dict[str, Any]] = []
+    start = 0
+    for a, b, tables in _beside_questions(lines):
+        out += _stacked_tables(lines[start:a]) + tables
+        start = b
+    return out + _stacked_tables(lines[start:])
+
+
+def _beside_questions(lines: list[list[dict[str, Any]]]) -> list[tuple[int, int, list[dict[str, Any]]]]:
+    """Questions printed to the left of their answers (Navigator):
+
+        IMPORTANT. How important is politics    Very important       34%
+        to your identity?                       Somewhat important   31
+
+    Read line by line, the question would swallow the first answers. Returns
+    [(first line, end line, tables)] for each stretch of the page laid out this way."""
+    def answer(ln: list[dict[str, Any]]) -> dict[str, Any] | None:
+        """The label right before the values, if the line ends in values."""
+        n = len(ln)
+        while n and ln[n - 1]["value"]:
+            n -= 1
+        return ln[n - 1] if 0 < n < len(ln) else None
+
+    out = []
+    i = 0
+    while i < len(lines):
+        lab = answer(lines[i])
+        if lab is None or len(lines[i]) < 3 or not _is_side_text(lines[i], lab["x0"]):
+            i += 1
+            continue
+        left = lab["x0"]
+        # The stretch goes on over answers in the same place and lines that are only question text.
+        j, last = i, i
+        while j < len(lines):
+            a = answer(lines[j])
+            if a is not None and abs(a["x0"] - left) <= 3:
+                last = j
+            elif max(c["x1"] for c in lines[j]) > left - 5:
+                break
+            j += 1
+        end = last + 1
+        while end < j and lines[end][0]["top"] - lines[end - 1][0]["top"] < 13:  # the question's last lines
+            end += 1
+        groups: list[tuple[list[str], list[list[dict[str, Any]]]]] = []
+        side_top = 0.0
+        for ln in lines[i:end]:
+            side = [c for c in ln if c["x1"] <= left - 5]
+            if side:
+                if not groups or _QUESTION_TAG.match(side[0]["text"]) or side[0]["top"] - side_top > 24:
+                    groups.append(([], []))
+                side_top = side[0]["top"]
+            groups[-1][0].extend(c["text"] for c in side)
+            if row := ln[len(side):]:
+                groups[-1][1].append(row)
+        tables = []
+        for question, rows in groups:
+            if not rows:
+                continue
+            cols = _columns(rows)
+            body = []
+            for r in rows:
+                cells = [""] * len(cols)
+                for c in r:
+                    if c["value"]:
+                        cells[_nearest(cols, c)] = c["text"]
+                body.append([" ".join(c["text"] for c in r if not c["value"]), *cells])
+            tables.append({"top": rows[0][0]["top"], "title": " ".join(question)[-900:],
+                           "columns": [""] * (len(cols) + 1), "rows": body})
+        out.append((i, end, tables))
+        i = end
+    return out
+
+
+def _is_side_text(line: list[dict[str, Any]], left: float) -> bool:
+    side = [c for c in line if c["x1"] <= left - 5]
+    return len(side) == 1 and not side[0]["value"] and len(side[0]["text"]) >= 25 and bool(
+        _QUESTION_TAG.match(side[0]["text"]))
+
+
+def _stacked_tables(lines: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
     # A data row has a value to the right of a label, or is mostly values.
     def is_row(ln: list[dict[str, Any]]) -> bool:
         vals = [c for c in ln if c["value"]]
@@ -421,7 +513,7 @@ def _aligned_tables(raw: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
 
 
 def _starts_question(ln: list[dict[str, Any]]) -> bool:
-    return bool(re.match(r"\[?(?:Q?\d+[A-Za-z]?|[A-Z][A-Z0-9_]{2,})[.:)\]]\s", ln[0]["text"])) or ln[0]["text"].endswith("?")
+    return bool(_QUESTION_TAG.match(ln[0]["text"])) or ln[0]["text"].endswith("?")
 
 
 def extract_tables(data: bytes, pages: list[int]) -> list[dict[str, Any]]:

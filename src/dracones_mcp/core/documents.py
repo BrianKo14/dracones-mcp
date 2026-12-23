@@ -16,10 +16,10 @@ import re
 from typing import Any
 from urllib.parse import urlparse
 
-from dracones_mcp.core import http, page_parts, pdf
+from dracones_mcp.core import http, page_parts, pdf, pictures
 from dracones_mcp.core.output import read_html
 
-VERSION = "doc4"  # change when the document shape or the extraction changes
+VERSION = "doc8"  # change when the document shape or the extraction changes
 HTML_TTL = 1800
 FILE_TTL = pdf.TTL_S
 MAX_ROWS = 2000  # per spreadsheet sheet
@@ -58,10 +58,12 @@ async def pdf_bytes(url: str) -> bytes:
 
 
 async def _read(url: str) -> dict[str, Any]:
-    host = urlparse(url).netloc.lower()
-    if any(host == h or host.endswith("." + h) for h in _FORUM_HOSTS):
-        from dracones_mcp.tools import forums  # has the mirrors and the markdown APIs
+    from dracones_mcp.tools import forums  # has the mirrors and the markdown APIs
 
+    asked = url = forums.official_url(url)
+    host = urlparse(url).netloc.lower()
+    forum = any(host == h or host.endswith("." + h) for h in _FORUM_HOSTS)
+    if forum:
         if m := re.search(r"/(?:posts|post|api/post)/([A-Za-z0-9]{17})", url):
             text = await forums.read_post(forums.site_key(host), m.group(1))
             title = text.splitlines()[0].lstrip("# ") if text else ""
@@ -86,14 +88,21 @@ async def _read(url: str) -> dict[str, Any]:
     if raw.content.startswith(b"PK\x03\x04") and (
             "spreadsheet" in raw.content_type or re.search(r"\.xls[xm]($|\?)", url, re.IGNORECASE)):
         return {"url": raw.url, "kind": "data", "title": _file_name(url), "text": await asyncio.to_thread(_xlsx_text, raw.content)}
+    if "svg" in raw.content_type and (labels := page_parts.svg_labels(raw.text)):
+        return {"url": raw.url, "kind": "data", "title": _file_name(url), "text": "Text in this chart (SVG): " + labels}
+    if raw.content_type.startswith("image/") and "svg" not in raw.content_type:
+        raise pictures.ImageFile(raw.url, raw.content)
     if b"\x00" in raw.content[:2000] or raw.content_type.startswith(("image/", "audio/", "video/")):
-        what = "an image" if raw.content_type.startswith("image/") else f"a binary file ({raw.content_type or 'unknown type'})"
-        raise http.UpstreamError(f"{url} is {what}, which fetch_page can't read as text. Open it in a browser, or use "
-                                 "request_human if it holds numbers you need.")
+        raise http.UpstreamError(f"{url} is a binary file ({raw.content_type or 'unknown type'}), which fetch_page can't "
+                                 "read. Open it in a browser, or use request_human if it holds numbers you need.")
     text = raw.text
     if "<html" not in text[:3000].lower() and "<body" not in text[:6000].lower():
         kind = "data" if "csv" in raw.content_type or url.lower().split("?")[0].endswith((".csv", ".tsv")) else "text"
         return {"url": raw.url, "kind": kind, "title": _file_name(url) if kind == "data" else "", "text": text}
+    if forum:  # its index, topic and user pages: links people can cite, and no single date
+        text = text.replace(forums.EA_BOTS, forums.SITES["eaforum"])
+        doc = await asyncio.to_thread(read_html, text, url.replace(forums.EA_BOTS, forums.SITES["eaforum"]))
+        return {"kind": "html", **doc, "url": asked, "published": None, "chart_refs": []}
     doc = await asyncio.to_thread(read_html, text, raw.url)
     return {"url": raw.url, "kind": "html", **doc, "chart_refs": chart_refs(doc["text"])}
 

@@ -73,7 +73,7 @@ def _whole_url(value: Any) -> str | None:
 
 
 # Links a page points to but nobody opened yet: not retrieved, so not citable.
-_UNOPENED_KEYS = {"primary_documents", "unread_primary_documents", "charts_not_shown"}
+_UNOPENED_KEYS = {"primary_documents", "unread_primary_documents", "charts_not_shown", "images_not_shown"}
 
 
 def _collect_whole_urls(obj: Any, out: dict[str, None]) -> None:
