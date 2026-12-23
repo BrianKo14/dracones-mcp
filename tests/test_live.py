@@ -28,17 +28,69 @@ async def test_forum_search_lesswrong():
 async def test_forum_search_both():
     out = await _call("forum_search", {"query": "AI polling", "site": "both", "limit": 2})
     assert "# EA Forum" in out and "lesswrong.com/posts/" in out
+    assert "forum.effectivealtruism.org/posts/" in out and "search failed" not in out
+
+
+async def test_eaforum_read_list_comments():
+    url = "https://forum.effectivealtruism.org/posts/42reWndoTEhFqu6T8/ai-governance-opportunity-and-theory-of-impact"
+    post = json.loads(await _call("forum_post", {"post": url, "include_comments": True}))
+    assert "Dafoe" in post["content"] and "karma" in post["comments"]
+    assert "Dafoe" in await _call("fetch_page", {"url": url})
+    assert "forum.effectivealtruism.org/posts/" in await _call("forum_list", {"site": "eaforum", "view": "tag", "tag": "ai-governance"})
+    assert "forum.effectivealtruism.org/posts/" in await _call("forum_list", {"site": "eaforum", "after": "2026-01-01", "limit": 3})
 
 
 @pytest.mark.parametrize("source,query", [
     ("fli", "AI safety index"), ("rethink-priorities", "AI survey"), ("aipi", "poll"),
     ("controlai", "poll"), ("epoch-polling", "polling"), ("gallup-ai", "artificial intelligence"),
     ("govai", "survey"), ("pew-ai", "artificial intelligence"), ("yougov-ai", "artificial intelligence"),
-    ("pauseai", "survey"), ("stanford-ai-index", "ai index report"),
+    ("pauseai", "survey"), ("stanford-ai-index", "ai index report"), ("ap-norc", "AI"), ("ipsos-ai", "ai poll"),
+    ("quinnipiac", "artificial intelligence"), ("marist", "artificial intelligence"), ("abc-post-ipsos", "poll"),
+    ("morning-consult", "ai poll"), ("echelon", "american voter"), ("navigator", "AI"), ("data-for-progress", "ai"),
+    ("searchlight", "ai"), ("harris-poll", "AI"), ("emerson", "national poll"), ("siena", "poll"),
+    ("marquette", "poll"), ("kff", "AI"), ("ppc-umd", "artificial intelligence"),
+    ("elon-itdf", "artificial intelligence"), ("ifs", "ai poll"),
 ])
 async def test_org_search_each_source(source, query):
     out = json.loads(await _call("org_search", {"query": query, "sources": [source], "limit": 3}))
-    assert out["count"] >= 1, out["per_source"]
+    assert out["count"] >= 1, out
+
+
+async def test_registry_addresses_still_exist():
+    """A page that moved (like AIPI's /polls) sends agents to a 404. Refusals to scripts don't count."""
+    import asyncio
+
+    from dracones_mcp.core import http
+    from dracones_mcp.tools.core_tools import load_sources
+
+    gate = asyncio.Semaphore(12)
+
+    async def check(s):
+        async with gate:
+            try:
+                await http.fetch_raw(s["url"])
+            except http.UpstreamError as e:
+                return f"{s['id']}: {s['url']}" if e.status in (404, 410) else None
+            except Exception:  # walls and outages say nothing about the address
+                return None
+
+    gone = [r for r in await asyncio.gather(*[check(s) for s in load_sources() if "api." not in s["url"]]) if r]
+    assert not gone, gone
+
+
+async def test_fetch_page_poll_tables():
+    url = "https://poll.qu.edu/images/polling/us/us09302026_uruk99.pdf"
+    out = json.loads(await _call("fetch_page", {"url": url, "tables": True, "pages": "4"}))
+    rows = [r for t in out["tables"] for r in t["rows"]]
+    assert ["Support", "21%", "26%", "15%", "14%", "21%", "23%", "27%"] in rows
+
+
+async def test_fetch_page_charts_and_documents():
+    out = json.loads(await _call("fetch_page", {"url": "https://www.searchlightinstitute.org/research/"
+                                                "americans-arent-buying-what-the-ai-ceos-are-selling/"}))
+    assert {"toplines", "crosstabs"} <= {d["what"] for d in out["primary_documents"]}
+    chart = json.loads(await _call("fetch_page", {"url": out["charts_not_shown"][0]["url"]}))
+    assert "Somewhat positive" in chart["content"]
 
 
 async def test_fetch_page_find_pdf():

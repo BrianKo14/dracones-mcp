@@ -8,6 +8,9 @@
 #           {method: rss, url}                               keyword-filtered feed
 #           {method: none}                                   no route: web-search hints only
 #         base/url default to the entry's own site (sitemap: <origin>/sitemap.xml).
+#         timeout (optional): seconds org_search waits for this site (default 10, max 15). Raise
+#         it only for a slow site worth waiting for: whatever isn't ready is reported, and keeps
+#         loading in the background for the next call.
 # kind: forum | newsletter | org | polling | research | preprint | legislation | incidents |
 #       quotes | news | marketing | social | dataset | panel | methods
 # Add entries freely. Keep notes short and honest about bias, paywalls and reliability.
@@ -33,7 +36,7 @@
   kind: forum
   topics: [ai-safety, ai-governance, ai-comms, polling, movement-strategy, message-testing]
   access: forum_search(site="eaforum" | "both"), forum_post
-  notes: Separate site and database from LessWrong (forum.effectivealtruism.org), so search it on its own or with site="both". Best place for AI-safety comms strategy, message-testing write-ups and polling analyses by EA orgs. The site sometimes serves a bot checkpoint. If so, use request_human or the browser.
+  notes: Separate site and database from LessWrong (forum.effectivealtruism.org), so search it on its own or with site="both". Best place for AI-safety comms strategy, message-testing write-ups and polling analyses by EA orgs. Always reachable, because tools read it through forum-bots.effectivealtruism.org, the forum's official read-only mirror for agents. Cite forum.effectivealtruism.org links.
 
 # ---------------------------------------------------------------- Newsletters & blogs
 - id: ai-safety-newsletter
@@ -194,7 +197,8 @@
   url: https://www.rand.org/topics/artificial-intelligence.html
   kind: org
   topics: [ai-policy, national-security, ai-risk]
-  access: fetch_page, papers_search
+  access: papers_search, your own web search (site:rand.org)
+  notes: rand.org refuses scripts (HTTP 403), so fetch_page fails on it. Many reports are also in papers_search or on other sites. Otherwise use a browser or request_human.
 - id: ai-lab-watch
   name: AI Lab Watch
   url: https://ailabwatch.org
@@ -245,14 +249,14 @@
 # ---------------------------------------------------------------- Public opinion / polling
 - id: aipi
   name: AI Policy Institute polls
-  url: https://theaipi.org/polls
+  url: https://theaipi.org
   kind: polling
   topics: [public-opinion, polling, ai-regulation, x-risk]
   access: org_search(sources=["aipi"]), fetch_page
-  notes: Frequent US polls on AI risk and regulation. It's an advocacy org, so check question wording for leading language.
+  notes: Frequent US polls on AI risk and regulation. It's an advocacy org, so check question wording for leading language. Each poll page links a toplines PDF with the wording. The old /polls page is gone.
   search:
     - {method: sitemap}
-    - {method: rss, url: https://theaipi.org/feed/}
+    - {method: rss, url: https://theaipi.org/feed.xml}
 - id: yougov-ai
   name: YouGov – AI trackers and surveys
   url: https://today.yougov.com/topics/technology
@@ -278,13 +282,16 @@
   topics: [public-opinion, trust, workplace]
   access: org_search(sources=["gallup-ai"]), fetch_page
   search:
-    - {method: sitemap, url: https://news.gallup.com/sitemap.xml, filter: space=POLL}
+    - {method: sitemap, url: https://news.gallup.com/sitemap.xml, filter: sitemap-content-poll}
+    - {method: sitemap, url: https://news.gallup.com/sitemap.xml, filter: sitemap-news}
 - id: ap-norc
   name: AP-NORC polls
   url: https://apnorc.org
   kind: polling
   topics: [public-opinion, probability-panel]
   access: org_search(sources=["ap-norc"]), fetch_page
+  notes: Probability panel (AmeriSpeak). Each write-up links a topline PDF. Tables have ruled borders, so fetch_page(tables=true) reads them cleanly.
+  timeout: 15
   search:
     - {method: wordpress, strict: true}
 - id: rethink-priorities
@@ -293,7 +300,8 @@
   kind: polling
   topics: [public-opinion, message-testing, ai-risk, ea]
   access: org_search(sources=["rethink-priorities"]), fetch_page, forum_search(site="eaforum")
-  notes: Ran US surveys on AI risk perception and message tests. Write-ups are often on the EA Forum.
+  notes: Ran US surveys on AI risk perception and message tests. Write-ups are often on the EA Forum. Its site search takes about 10 s.
+  timeout: 15
   search:
     - {method: wordpress}
 - id: ai-impacts
@@ -327,13 +335,168 @@
     - {method: sitemap, path: /ai-index, host_rewrite: {"https://127.0.0.1": "https://hai.stanford.edu"}}
 - id: ipsos-ai
   name: Ipsos AI Monitor
-  url: https://www.ipsos.com/en-us/topic/artificial-intelligence
+  url: https://www.ipsos.com/en-us/news-and-events/overview
   kind: polling
   topics: [public-opinion, international, trackers]
-  notes: Annual multi-country AI Monitor plus US polls (often with Reuters). org_search covers the US site; the AI Monitor PDFs are long, so use fetch_page(find=...).
+  notes: Annual multi-country AI Monitor plus US polls, often with Reuters, ABC News or the Washington Post. org_search covers the US site; the AI Monitor PDFs are long, so use fetch_page(find=...).
   access: org_search(sources=["ipsos-ai"]), fetch_page
+  timeout: 15
   search:
     - {method: sitemap, url: https://www.ipsos.com/en-us/sitemap.xml, max_children: 12}
+- id: quinnipiac
+  name: Quinnipiac University Poll
+  url: https://poll.qu.edu/poll-results/
+  kind: polling
+  topics: [public-opinion, probability-sample, demographics, politics]
+  access: org_search(sources=["quinnipiac"]), fetch_page
+  notes: National and swing-state phone polls with trend questions on AI. Each release links a PDF with party, age, gender and race crosstabs (fetch_page tables=true).
+  search:
+    - {method: listing}
+- id: marist
+  name: Marist Poll
+  url: https://maristpoll.marist.edu
+  kind: polling
+  topics: [public-opinion, probability-sample, demographics]
+  access: org_search(sources=["marist"]), fetch_page
+  notes: Often with NPR and PBS News. Releases link PDF toplines and crosstabs.
+  search:
+    - {method: wordpress}
+- id: abc-post-ipsos
+  name: ABC News / Washington Post / Ipsos polls
+  url: https://www.washingtonpost.com/politics/polling/
+  kind: polling
+  topics: [public-opinion, probability-panel, politics]
+  access: org_search(sources=["abc-post-ipsos"]), fetch_page
+  notes: Joint national polls. Toplines sit on ipsos.com under names like ABC-News-Washington-Post-Ipsos-Poll-October-2026, without the topic in the title, so also search the web for the topic plus 'ABC Washington Post Ipsos poll'. Washington Post articles are paywalled.
+  search:
+    - {method: listing}
+    - {method: wordpress, base: https://langerresearch.com, strict: true}
+- id: morning-consult
+  name: Morning Consult
+  url: https://morningconsult.com
+  kind: polling
+  topics: [public-opinion, trackers, brands, consumer]
+  access: org_search(sources=["morning-consult"]), fetch_page
+  notes: High-volume online polls and trackers. Full crosstabs are often subscriber-only.
+  search:
+    - {method: sitemap}
+- id: echelon
+  name: Echelon Insights
+  url: https://echeloninsights.com
+  kind: polling
+  topics: [public-opinion, politics, segmentation]
+  access: org_search(sources=["echelon"]), fetch_page
+  notes: Republican-leaning firm. Monthly omnibus with toplines and crosstabs, incl. AI questions.
+  search:
+    - {method: sitemap}
+- id: navigator
+  name: Navigator Research
+  url: https://navigatorresearch.org
+  kind: polling
+  topics: [public-opinion, messaging, politics]
+  access: org_search(sources=["navigator"]), fetch_page
+  notes: Progressive-leaning firm that tests messages as well as opinion. Every release links a topline PDF with party and race columns.
+  search:
+    - {method: wordpress}
+- id: data-for-progress
+  name: Data for Progress
+  url: https://www.dataforprogress.org
+  kind: polling
+  topics: [public-opinion, messaging, policy]
+  access: org_search(sources=["data-for-progress"]), fetch_page
+  notes: Progressive think tank and pollster. Its questions often describe a policy favourably, so read the wording.
+  search:
+    - {method: sitemap}
+- id: searchlight
+  name: Searchlight Institute
+  url: https://www.searchlightinstitute.org
+  kind: polling
+  topics: [public-opinion, message-testing, politics, ai]
+  access: org_search(sources=["searchlight"]), fetch_page
+  notes: Democratic-aligned. Ran 2026 AI message tests (incl. what AI CEOs say) with toplines and crosstabs as PDFs.
+  search:
+    - {method: sitemap}
+- id: harris-poll
+  name: The Harris Poll
+  url: https://theharrispoll.com
+  kind: polling
+  topics: [public-opinion, consumer, brands]
+  access: org_search(sources=["harris-poll"]), fetch_page
+  notes: Includes work with Axios and others. Mixed detail on methods.
+  search:
+    - {method: wordpress}
+- id: emerson
+  name: Emerson College Polling
+  url: https://emersoncollegepolling.com
+  kind: polling
+  topics: [public-opinion, politics, demographics]
+  access: org_search(sources=["emerson"]), fetch_page
+  notes: Frequent national and state polls. Full results are spreadsheets or Google Sheets linked from each release (fetch_page reads both).
+  search:
+    - {method: wordpress}
+- id: siena
+  name: Siena Research Institute
+  url: https://sri.siena.edu
+  kind: polling
+  topics: [public-opinion, politics, new-york]
+  access: org_search(sources=["siena"]), fetch_page
+  notes: New York State polls, plus the national New York Times/Siena polls.
+  search:
+    - {method: wordpress, strict: true}
+- id: marquette
+  name: Marquette Law School Poll
+  url: https://law.marquette.edu/poll
+  kind: polling
+  topics: [public-opinion, politics, wisconsin]
+  access: org_search(sources=["marquette"]), fetch_page
+  notes: National and Wisconsin polls with full toplines and crosstabs.
+  search:
+    - {method: wordpress, base: https://law.marquette.edu/poll}
+- id: kff
+  name: KFF polls
+  url: https://www.kff.org
+  kind: polling
+  topics: [public-opinion, health, probability-panel]
+  access: org_search(sources=["kff"]), fetch_page
+  notes: Health-policy polls, incl. trust in AI for health information.
+  search:
+    - {method: wordpress, strict: true}
+- id: ppc-umd
+  name: Program for Public Consultation (University of Maryland)
+  url: https://publicconsultation.org
+  kind: polling
+  topics: [public-opinion, policy, bipartisan, deliberative]
+  access: org_search(sources=["ppc-umd"]), fetch_page
+  notes: Gives respondents briefings and arguments for and against before asking. Useful for informed opinion on AI regulation, but not comparable with ordinary polls.
+  search:
+    - {method: wordpress}
+- id: elon-itdf
+  name: Elon University – Imagining the Digital Future Center
+  url: https://imaginingthedigitalfuture.org
+  kind: polling
+  topics: [public-opinion, ai-usage, experts]
+  access: org_search(sources=["elon-itdf"]), fetch_page
+  notes: US surveys on AI use, plus canvassings of experts (not random samples).
+  search:
+    - {method: wordpress}
+- id: ifs
+  name: Institute for Family Studies
+  url: https://ifstudies.org
+  kind: polling
+  topics: [public-opinion, conservatives, families, ai]
+  access: org_search(sources=["ifs"]), fetch_page
+  notes: Conservative-leaning. Commissions polls on AI, children and regulation, useful for Republican audiences.
+  search:
+    - {method: sitemap}
+- id: monmouth
+  name: Monmouth University Poll (archive)
+  url: https://www.monmouth.edu/polling-institute/
+  kind: polling
+  topics: [public-opinion, politics, trends]
+  access: your own web search (site:monmouth.edu), fetch_page
+  notes: No new reports found after December 2024, so it's an archive for trends (e.g. its 2023 AI poll), not for current opinion. Its site search returns nothing to scripts and its page addresses hold no topic words.
+  search:
+    - {method: none}
 - id: roper
   name: Roper Center iPoll
   url: https://ropercenter.cornell.edu/ipoll
@@ -393,7 +556,7 @@
   notes: The "Global Warming's Six Americas" study is a model for segmenting audiences on a long-horizon risk. The closest analog field.
 - id: truth-initiative
   name: Truth Initiative (anti-smoking campaign evaluations)
-  url: https://truthinitiative.org/research
+  url: https://truthinitiative.org/research-resources
   kind: research
   topics: [analogous-campaigns, campaign-evaluation, youth]
   access: fetch_page, papers_search
@@ -419,8 +582,8 @@
   url: https://www.congress.gov
   kind: legislation
   topics: [federal-bills, hearings, legislation]
-  access: fetch_page
-  notes: Bill text, status and cosponsors.
+  access: your own web search (site:congress.gov), fetch_page on govinfo.gov
+  notes: Bill text, status and cosponsors. congress.gov refuses scripts (HTTP 403). The same bill texts are on govinfo.gov (e.g. https://www.govinfo.gov/app/details/BILLS-119s123is), which fetch_page can read.
 - id: govinfo-hearings
   name: GovInfo – Congressional hearings
   url: https://www.govinfo.gov/app/collection/chrg
@@ -476,7 +639,7 @@
   url: https://api.gdeltproject.org/api/v2/doc/doc
   kind: news
   topics: [news, coverage-volume, tone, global]
-  access: news_search, news_search(mode="timeline")
+  access: news_search, news_search(mode="volume_timeline")
   notes: Free, global and near-real-time, with coverage-volume and tone timelines. Gives headlines only, so use fetch_page for full text.
 - id: google-news
   name: Google News RSS
@@ -484,6 +647,7 @@
   kind: news
   topics: [news, recency]
   access: news_search(source="googlenews")
+  notes: Headlines, outlets and dates, with a ready-made web search per headline instead of links (Google's redirect links open a consent page).
 - id: techmeme
   name: Techmeme
   url: https://www.techmeme.com

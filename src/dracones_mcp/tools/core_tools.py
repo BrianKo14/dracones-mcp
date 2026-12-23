@@ -3,15 +3,13 @@ handoff, spend control. Always enabled."""
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
-import io
 import json
 import re
-import unicodedata
 from functools import lru_cache
 from importlib import resources
 from typing import Annotated, Any, Literal
-from urllib.parse import urlparse
 
 import yaml
 from fastmcp import Context, FastMCP
@@ -20,11 +18,14 @@ from pydantic import BaseModel, BeforeValidator, Field
 from rapidfuzz import fuzz
 
 from dracones_mcp.config import get_settings
-from dracones_mcp.core import http
+from dracones_mcp.core import coverage, http, page_parts, pdf, quotes, recency
 from dracones_mcp.core.cost import register_cost
+from dracones_mcp.core.documents import pdf_bytes, read_document
 from dracones_mcp.core.human import Pending, ask_human
-from dracones_mcp.core.output import clip, html_to_markdown
+from dracones_mcp.core.output import clip
 from dracones_mcp.core.provenance import recent_urls, session_key
+from dracones_mcp.core.quotes import match_quote
+from dracones_mcp.core.quotes import norm as _norm
 
 TAGS = {"core"}
 RO = {"readOnlyHint": True, "openWorldHint": True}
@@ -92,39 +93,9 @@ def search_sources(topic: str, kind: str | None = None, limit: int = 15) -> list
 
 # ---------------------------------------------------------------- page fetching
 async def fetch_readable(url: str) -> tuple[str, str]:
-    """(title, markdown text) for a URL. Uses forum markdown APIs where available."""
-    host = urlparse(url).netloc.lower()
-    m = re.search(r"/posts/([A-Za-z0-9]{17})", url)
-    if m and any(h in host for h in ("lesswrong.com", "alignmentforum.org", "effectivealtruism.org")):
-        from dracones_mcp.tools.forums import forum_markdown  # falls back to a mirror if the site is down
-
-        text = await forum_markdown(host, f"/api/post/{m.group(1)}", ttl=3600)
-        title = text.splitlines()[0].lstrip("# ") if text else ""
-        return title, text
-
-    resp_text = await http.request("GET", url, expect="text", cache_ttl=1800, service=host)
-    if url.lower().endswith(".pdf") or resp_text.startswith("%PDF"):
-        return await _fetch_pdf(url)
-    if "<html" not in resp_text[:2000].lower() and "<body" not in resp_text[:5000].lower():
-        return "", resp_text  # already plain text / markdown / json
-    return html_to_markdown(resp_text, base_url=url)
-
-
-async def _fetch_pdf(url: str) -> tuple[str, str]:
-    import logging
-
-    from pypdf import PdfReader
-
-    logging.getLogger("pypdf").setLevel(logging.ERROR)  # malformed-but-readable PDFs warn a lot
-
-    resp = await http.client().get(url)
-    if resp.status_code >= 400:
-        raise http.UpstreamError(f"PDF download failed: HTTP {resp.status_code}")
-    reader = PdfReader(io.BytesIO(resp.content))
-    # NFKC turns ligatures ("ﬁ" -> "fi") back into letters, so searching "benefits" works.
-    pages = [unicodedata.normalize("NFKC", p.extract_text() or "") for p in reader.pages]
-    title = (reader.metadata.title if reader.metadata else "") or ""
-    return title, "\n\n".join(f"[page {i + 1}]\n{t}" for i, t in enumerate(pages))
+    """(title, text) for a URL, for callers that don't need the rest of the document."""
+    doc = await read_document(url)
+    return doc["title"], doc["text"]
 
 
 _PAGE_RE = re.compile(r"\[page (\d+)\]")
@@ -160,40 +131,69 @@ def find_in_text(text: str, find: str, max_matches: int = 12, window: int = 250)
     return out
 
 
-# ---------------------------------------------------------------- quote matching
-def _norm(s: str) -> str:
-    s = s.lower().replace("’", "'").replace("“", '"').replace("”", '"')
-    s = re.sub(r"[^\w\s']", " ", s)
-    return re.sub(r"\s+", " ", s).strip()
+# ---------------------------------------------------------------- what a page left out
+MAX_LISTED = 12
 
 
-def match_quote(quote: str, text: str) -> dict[str, Any]:
-    nq, nt = _norm(quote), _norm(text)
-    if not nq or not nt:
-        return {"score": 0.0, "verdict": "no_text"}
-    if nq in nt:
-        start = nt.index(nq)
-        score, end = 100.0, start + len(nq)
-    else:
-        al = fuzz.partial_ratio_alignment(nq, nt, score_cutoff=0)
-        if al is None:
-            return {"score": 0.0, "verdict": "not_found"}
-        score, start, end = al.score, al.dest_start, al.dest_end
-    verdict = (
-        "exact" if score >= 97 else
-        "near_verbatim" if score >= 88 else
-        "paraphrase_or_partial" if score >= 70 else
-        "not_found"
-    )
-    ctx_start, ctx_end = max(0, start - 300), min(len(nt), end + 300)
-    return {
-        "score": round(score, 1),
-        "verdict": verdict,
-        "matched_text": nt[start:end],
-        "context": nt[ctx_start:ctx_end],
-        "char_offset": start,
-        "_norm_len": len(nt),
-    }
+def _page_ranges(pages: list[int]) -> str:
+    """[2,3,4,7] -> '2-4,7', the format fetch_page(pages=...) takes."""
+    out: list[list[int]] = []
+    for p in pages:
+        if out and p == out[-1][1] + 1:
+            out[-1][1] = p
+        else:
+            out.append([p, p])
+    return ",".join(f"{a}-{b}" if b > a else str(a) for a, b in out)
+
+
+def describe_gaps(doc: dict[str, Any], url: str) -> dict[str, Any]:
+    """What the text doesn't show: charts, tables better read as rows, and the documents
+    the page only links to. Says how to get each one."""
+    out: dict[str, Any] = {}
+    visuals = doc.get("visuals") or []
+    charts = [v for v in visuals if v["kind"] != "image"]
+    images = [v for v in visuals if v["kind"] == "image"]
+    refs = doc.get("chart_refs") or []
+    if charts:
+        out["charts_not_shown"] = [{k: v[k] for k in ("n", "kind", "label", "url") if v.get(k)}
+                                   for v in charts[:MAX_LISTED]]
+        if len(charts) > MAX_LISTED:
+            out["more_charts"] = len(charts) - MAX_LISTED
+    if images:
+        out["images_not_shown"] = [{"label": v["label"], "url": v["url"]} for v in images[:5]]
+    if charts or refs or doc.get("visual_pages"):
+        tips = []
+        if charts:
+            tips.append(f"{len(charts)} chart(s) or embeds are not in the text; their numbers may appear nowhere else.")
+        if refs:
+            tips.append(f"The text points to pictures for its numbers ({', '.join(refs[:5])}).")
+        if doc.get("visual_pages"):
+            tips.append(f"PDF page(s) {_page_ranges(doc['visual_pages'][:40])} are mostly charts or images.")
+        if any(page_parts.datawrapper_id(v["url"]) for v in charts):
+            tips.append("fetch_page on a datawrapper.dwcdn.net url returns that chart's data.")
+        tips.append("If a number you need is only in a chart, open its url in a browser (or request_human). "
+                    "Never estimate it.")
+        out["visuals_note"] = " ".join(tips)
+    if doc.get("table_pages"):
+        first = doc["table_pages"][:5]
+        out["table_pages"] = _page_ranges(doc["table_pages"])
+        out["tables_tip"] = (f"These pages hold tables. For rows with blank cells kept in place: "
+                             f"fetch_page(url={url!r}, tables=true, pages='{_page_ranges(first)}')")
+    if doc.get("unreadable_pages"):
+        out["unreadable_pages"] = _page_ranges(doc["unreadable_pages"])
+    if doc.get("leads"):
+        out["primary_documents"] = doc["leads"]
+    return out
+
+
+def next_step(docs: list[dict[str, Any]]) -> str | None:
+    """Insist on the source behind a summary while it's unread."""
+    strong = [d for d in docs if d["weight"] >= coverage.STRONG]
+    if not strong:
+        return None
+    names = "; ".join(f"{d['what']}: {d['url']}" for d in strong[:3])
+    return (f"REQUIRED before citing numbers from this page: open its primary document ({names}) with fetch_page. "
+            "It has the exact question wording, sample, dates and subgroup tables that this page only summarizes.")
 
 
 # ---------------------------------------------------------------- citation checks
@@ -315,9 +315,19 @@ async def _check_claim(work: dict[str, Any], claim: str, full_text: bool) -> dic
         return {"verdict": "no_text", "reason": "No abstract or open-access text. Read the paper, or request_human."}
     text = "\n\n".join(t for t in (abstract and f"Abstract: {abstract}", excerpts and f"Excerpts: {excerpts}") if t)
 
-    model = get_settings().checker_model
-    key = "claimcheck:" + hashlib.sha256(json.dumps([model, work.get("doi") or work.get("title"),
-                                                     _norm(claim), read]).encode()).hexdigest()
+    out = await _judge(claim, text, read, work.get("doi") or work.get("title") or "")
+    if out["verdict"] == "not_addressed" and read == "abstract":
+        out["hint"] = ("Abstract only: retry with full_text=true." if pdf
+                       else "Abstract only and no open-access PDF: the body may still support it.")
+    return out
+
+
+async def _judge(claim: str, text: str, read: str, source_id: str) -> dict[str, Any]:
+    """One checker verdict on a claim, with its quoted evidence verified against the text. Cached."""
+    from dracones_mcp.core import checker
+
+    digest = hashlib.sha256(json.dumps([get_settings().checker_model, source_id, claim, read, text]).encode())
+    key = "claimcheck2:" + digest.hexdigest()
     cached = http.cache.get(key)
     if cached is not None:
         return {**cached, "cached": True}
@@ -325,7 +335,6 @@ async def _check_claim(work: dict[str, Any], claim: str, full_text: bool) -> dic
         res = await checker.judge(claim, text, read)
     except checker.CheckerError as e:
         return {"verdict": "error", "reason": str(e)[:300]}
-
     out: dict[str, Any] = {"verdict": res["verdict"], "evidence": res["evidence"], "reason": res["reason"],
                            "read": read, "checker": res["checker"], "tokens": res["tokens"]}
     if res["verdict"] != "not_addressed":
@@ -333,11 +342,50 @@ async def _check_claim(work: dict[str, Any], claim: str, full_text: bool) -> dic
         if m["verdict"] not in ("exact", "near_verbatim"):
             out["verdict"] = "uncertain"
             out["reason"] = f"Checker said {res['verdict']!r} but its quoted evidence isn't in the text."
-    elif read == "abstract":
-        out["hint"] = ("Abstract only: retry with full_text=true." if pdf
-                       else "Abstract only and no open-access PDF: the body may still support it.")
     http.cache.set(key, out, 30 * 86400)
     return out
+
+
+async def check_statement(claim: str, text: str, source_id: str) -> dict[str, Any]:
+    """Does a source support a statement? Every number must be in it; then the checker model
+    reads the passages closest to the claim (or the agent does, if there is no checker)."""
+    from dracones_mcp.core import checker
+
+    nums = quotes.check_numbers(claim, text)
+    near = quotes.passages(text, claim)
+    pages = quotes.locate([(m.start(), int(m.group(1))) for m in _PAGE_RE.finditer(text)])
+    out: dict[str, Any] = {"numbers_found": nums["found"], "numbers_not_in_source": nums["missing"],
+                           "passages": [{**({"page": pages(p["char_offset"])} if pages(p["char_offset"]) else {}), **p}
+                                        for p in near]}
+    if not near:
+        return {"verdict": "not_addressed", "reason": "Nothing in the source resembles this claim.", **out}
+    if checker.backends():
+        judged = await _judge(claim, "\n…\n".join(p["text"] for p in near), "passages closest to the claim", source_id)
+        out.update({k: v for k, v in judged.items() if k in ("evidence", "reason", "checker")})
+        verdict = judged["verdict"]
+    else:
+        verdict = "read_the_passages"
+        out["reason"] = "No checker model here: compare the claim with the passages yourself."
+    if nums["missing"]:
+        verdict = "number_not_in_source"
+        out["reason"] = (f"{', '.join(nums['missing'])} doesn't appear in the source text. If you calculated it, say so; "
+                         "if it's in a chart, check the chart; otherwise it's wrong.")
+    elif nums["found"] and verdict == "read_the_passages":
+        out["reason"] += " The numbers do appear in the source, but maybe about something else."
+    return {"verdict": verdict, **out}
+
+
+# What each search tool is for, to show which ones a session never tried.
+_SEARCH_ROUTES = [
+    ("org_search", "aisafety", "AI-safety orgs and pollsters"),
+    ("news_search", "media", "news coverage"),
+    ("papers_search", "research", "academic studies"),
+    ("forum_search", "aisafety", "LessWrong and EA Forum"),
+    ("video_search", "media", "interviews, hearings, talks"),
+    ("x_search", "social", "posts on X (paid)"),
+    ("social_fetch", "social", "TikTok, Instagram, Reddit… (paid)"),
+    ("feeds_recent", "aisafety", "latest newsletters and blogs"),
+]
 
 
 def _verify_cost(args: dict[str, Any]) -> float:
@@ -351,6 +399,7 @@ def _verify_cost(args: dict[str, Any]) -> float:
 
 
 register_cost("verify_citation", _verify_cost)
+register_cost("verify_quote", _verify_cost)
 
 
 # ---------------------------------------------------------------- elicitation models
@@ -400,75 +449,148 @@ def register(mcp: FastMCP) -> None:
             "Instead of the content, return where this text occurs (page, char_offset, snippet). "
             "Use 'a|b' for alternatives. Good for long PDF toplines and reports",
         ] = None,
+        pages: Annotated[str | None, "PDF only: read just these pages, e.g. '3-5,8'"] = None,
+        tables: Annotated[
+            bool, "PDF only: return the tables as rows and columns (blank cells stay blank). Use it for poll "
+            "toplines and crosstabs, with pages=...",
+        ] = False,
     ) -> dict[str, Any]:
-        """Fetch a web page or PDF as readable markdown/text. LessWrong/AF/EA Forum post
-        URLs are read through their markdown API. With find=..., returns only the matching
-        passages (with PDF page numbers), then read around one with offset. Reports bot
-        walls or login walls instead of bypassing them. Use request_human or the browser for those."""
-        title, text = await fetch_readable(url)
-        total = len(text)
-        out: dict[str, Any] = {"url": url, "title": title, "total_chars": total}
-        is_pdf = text.startswith("[page 1]")
+        """Read a web page, PDF, spreadsheet (xlsx/csv, Google Sheets) or Datawrapper chart as
+        text. Also reports what the text leaves out: charts it can't show (with their links), PDF
+        pages with tables, and the primary documents the page links to (toplines, crosstabs, full
+        reports): open those before citing the page's numbers. With find=..., returns only the
+        matching passages (with PDF page numbers), then read around one with offset. EA Forum and
+        LessWrong pages work. Reports bot walls or login walls instead of bypassing them."""
+        doc = await read_document(url)
+        text = doc["text"]
+        is_pdf = doc["kind"] == "pdf"
+        out: dict[str, Any] = {"url": url, "title": doc["title"], "total_chars": len(text)}
+        if doc.get("published"):
+            out["published"] = doc["published"]
+            if note := recency.age_note(doc["published"]):
+                out["age_note"] = note
         if is_pdf:
-            out["pages"] = len(_PAGE_RE.findall(text))
-            out["note"] = ("Text extracted from a PDF: tables and charts can come out scrambled. "
-                           "Check numbers against the page before quoting them.")
+            out["pages"] = doc["pages"]
+
+        if (pages or tables) and not is_pdf:
+            raise ToolError("pages= and tables= only work on PDFs. This is "
+                            f"{'a web page: its tables are already in the text' if doc['kind'] == 'html' else 'not one'}.")
+        try:
+            asked = pdf.parse_pages(pages, doc["pages"]) if pages else []
+        except ValueError as e:
+            raise ToolError(str(e)) from None
+        if pages and not asked:
+            raise ToolError(f"No such pages: the PDF has {doc['pages']}.")
+        if tables:
+            wanted = asked or doc.get("table_pages") or []
+            if not wanted:
+                raise ToolError("No pages with tables were detected. Name them with pages='3-5'.")
+            batch, rest = wanted[: pdf.MAX_TABLE_PAGES], wanted[pdf.MAX_TABLE_PAGES:]
+            found = await asyncio.to_thread(pdf.extract_tables, await pdf_bytes(doc["url"]), batch)
+            kept, size = [], 0
+            for t in found:
+                size += len(json.dumps(t, ensure_ascii=False))
+                if kept and size > max_chars:
+                    rest = sorted({x["page"] for x in found[len(kept):]} | set(rest))
+                    break
+                kept.append(t)
+            out["tables"] = kept
+            out["note"] = ("Rebuilt from the page layout. \"\" = blank in the PDF. A \"%\" often appears only in a "
+                           "column's first row. For a number you'll quote, check its row and column header.")
+            if rest:
+                out["more_table_pages"] = _page_ranges(rest)
+            if missing := [p for p in batch if p not in {t["page"] for t in found}]:
+                out["no_table_found_on"] = _page_ranges(missing)
+            return out
+
+        if pages:
+            marks = [(m.start(), int(m.group(1))) for m in _PAGE_RE.finditer(text)]
+            ends = [p for p, _ in marks[1:]] + [len(text)]
+            text = "\n\n".join(text[a:b].strip() for (a, n), b in zip(marks, ends) if n in set(asked))
+            out["showing_pages"] = _page_ranges(asked)
+        if offset == 0:
+            out.update(describe_gaps(doc, url))
+            unread = [d for d in out.get("primary_documents", []) if not coverage.is_open(session_key(), d["url"])]
+            if step := next_step(unread):
+                out["next_step"] = step
         if find:
             matches = find_in_text(text, find)
             out["find"] = find
             out["matches"] = matches
             out["tip"] = ("Call again with offset=<char_offset - 500> to read around a match."
-                          if matches else "No matches. Try a shorter term, a synonym, or 'a|b' alternatives.")
+                          if matches else "No matches. Try a shorter term, a synonym, or 'a|b' alternatives."
+                          + (" It may be inside a chart." if out.get("visuals_note") else ""))
             return out
+        if doc["kind"] == "html" and len(text) < 300 and not out.get("charts_not_shown"):
+            out["note"] = ("Almost no text: the page probably builds its content with JavaScript. Use a browser, or find "
+                           "the content elsewhere.")
         out.update({
             "offset": offset,
             "content": clip(text[offset:], max_chars),
-            "has_more": offset + max_chars < total,
+            "has_more": offset + max_chars < len(text),
         })
         return out
 
     @mcp.tool(tags=TAGS, annotations=RO)
     async def verify_quote(
-        quote: Annotated[str, "The exact quote you intend to use"],
+        quote: Annotated[str | None, "The exact quote you intend to use"] = None,
         url: Annotated[str | None, "Source page/PDF/video URL (YouTube URLs are checked against the transcript)"] = None,
         text: Annotated[str | None, "Alternatively, the source text itself"] = None,
+        claim: Annotated[
+            str | None,
+            "A statement to check against the source, e.g. '61% of voters support the accord'. Every number in it "
+            "must appear in the source",
+        ] = None,
+        speaker: Annotated[str | None, "Who you will credit it to: checks the source names them near the quote"] = None,
+        date: Annotated[str | None, "The date you will give, e.g. '2026-10-08' or 'October 2026'"] = None,
     ) -> dict[str, Any]:
-        """Check that a quote really appears in its source (fuzzy match, robust to
-        punctuation/case). Returns score, verdict (exact / near_verbatim /
-        paraphrase_or_partial / not_found), surrounding context, and for YouTube a
-        timestamped link. Run this on every quote before presenting it as verbatim."""
+        """Check what you're about to write against its source: a quote, a claim with numbers,
+        who said it, and when. Use it on every quote and every key number, date and attribution.
+        Copy `matched_text`: it's the source's exact wording.
+        Quote verdicts: exact; near_verbatim (small word differences, listed); altered (a number,
+        negation or direction word differs, see `problems`: don't use it); paraphrase_or_partial;
+        not_found. Read any `warning`. claim_check verdicts: supports, partially, contradicts,
+        not_addressed, number_not_in_source, read_the_passages."""
         if not (url or text):
             raise ToolError("Provide url or text.")
-        timestamp_link = None
+        if not (quote or claim or speaker or date):
+            raise ToolError("Give a quote, claim, speaker or date to check.")
+        published, starts, vid = None, None, None
         if text is None:
             from dracones_mcp.tools.media import youtube_id, youtube_segments
 
             vid = youtube_id(url or "")
             if vid:
                 segs = await youtube_segments(vid)
-                # Map positions in the normalized transcript back to segment start times.
-                parts, offsets, pos = [], [], 0
-                for s in segs:
-                    offsets.append((pos, s["start"]))
-                    n = _norm(s["text"])
-                    parts.append(n)
-                    pos += len(n) + (1 if n else 0)
-                text = " ".join(p for p in parts if p)
-                res = match_quote(quote, text)
-                if res.get("char_offset") is not None:
-                    start = 0.0
-                    for off, st in offsets:
-                        if off <= res["char_offset"]:
-                            start = st
-                        else:
-                            break
-                    timestamp_link = f"https://www.youtube.com/watch?v={vid}&t={int(start)}s"
-                res.pop("_norm_len", None)
-                return {"source": url, **res, "timestamp_link": timestamp_link}
-            _, text = await fetch_readable(url)  # type: ignore[arg-type]
-        res = match_quote(quote, text)
-        res.pop("_norm_len", None)
-        return {"source": url or "(provided text)", **res}
+                marks, pos = [], 0
+                for seg in segs:
+                    marks.append((pos, seg["start"]))
+                    pos += len(seg["text"]) + 1
+                text, starts = " ".join(seg["text"] for seg in segs), quotes.locate(marks)
+            else:
+                doc = await read_document(url)  # type: ignore[arg-type]
+                text, published = doc["text"], doc.get("published")
+        out: dict[str, Any] = {"source": url or "(provided text)"}
+        at = None
+        if quote:
+            res = match_quote(quote, text)
+            out.update(res)
+            at = res.get("char_offset") if res["verdict"] not in ("not_found", "no_text") else None
+            if page := quotes.locate([(m.start(), int(m.group(1))) for m in _PAGE_RE.finditer(text)])(at):
+                out["page"] = page
+            if starts is not None:
+                out["timestamp_link"] = (f"https://www.youtube.com/watch?v={vid}&t={int(starts(at) or 0)}s"
+                                         if at is not None else None)
+        if speaker:
+            out["attribution"] = quotes.check_speaker(speaker, text, at)
+            if vid and out["attribution"]["verdict"] != "named_near_quote":
+                out["attribution"]["note"] = ("Transcripts don't mark who is speaking. Check the video at the "
+                                              "timestamp before crediting anyone.")
+        if date:
+            out["date_check"] = quotes.check_date(date, text, published)
+        if claim:
+            out["claim_check"] = await check_statement(claim, text, url or hashlib.sha256(text.encode()).hexdigest())
+        return out
 
     @mcp.tool(tags=TAGS, annotations=RO)
     async def verify_citation(
@@ -544,9 +666,63 @@ def register(mcp: FastMCP) -> None:
         sure every source you cite was really retrieved."""
         by_tool, total = recent_urls(session_key(ctx), limit)
         out: dict[str, Any] = {"count": sum(len(v) for v in by_tool.values()), "by_tool": by_tool}
+        if unread := coverage.unread_documents(session_key(ctx)):
+            out["unread_primary_documents"] = unread
         if total > out["count"]:
             out["note"] = f"Showing the {out['count']} most recent of {total} URLs; raise limit for more."
         return out
+
+    @mcp.tool(tags=TAGS, annotations={"readOnlyHint": True})
+    def research_coverage(
+        topics: Annotated[
+            list[str] | None,
+            "The parts a complete answer needs (about 5-10), e.g. ['support for AI regulation', 'trust in AI "
+            "companies', 'party differences']. Adds to the checklist",
+        ] = None,
+        answered: Annotated[
+            dict[str, str] | None, "Topics you've finished, with the source: {'party differences': 'https://…'}",
+        ] = None,
+        web_searches: Annotated[
+            list[str] | None, "Queries you ran with your own web search (this server can't see them)",
+        ] = None,
+        start_over: Annotated[bool, "Clear the topic list first (new question)"] = False,
+        ctx: Context | None = None,
+    ) -> dict[str, Any]:
+        """Your checklist for a research question. Call it with `topics` when you start, and again
+        before answering: it shows which topics are still empty, what was searched, which routes
+        were never tried (including your own web search), and primary documents (toplines,
+        crosstabs) that pages linked to and you haven't opened. Also use it to tell the user what
+        was and wasn't searched."""
+        sess = session_key(ctx)
+        coverage.set_topics(sess, topics or [], replace=start_over)
+        st = coverage.state(sess)
+        for t, src in (answered or {}).items():
+            coverage.set_topics(sess, [t])
+            st.done[next((x for x in st.topics if x.lower() == t.strip().lower()), t)] = src
+        st.web_searches.extend(q for q in web_searches or [] if q not in st.web_searches)
+        rows = coverage.topic_status(sess)
+        empty = [r["topic"] for r in rows if r["status"] == "empty"]
+        unread = coverage.unread_documents(sess)
+        enabled = get_settings().enabled_toolsets
+        never = [f"{t}: {what}" for t, ts, what in _SEARCH_ROUTES if ts in enabled and not st.calls.get(t)]
+        if not st.web_searches:
+            never.insert(0, "your own web search: the whole web, which none of these tools cover")
+        steps = []
+        if not st.topics:
+            steps.append("Set topics=[…]: what must a complete answer cover?")
+        if empty:
+            steps.append(f"Search the empty topics: {', '.join(empty)}.")
+        if unread:
+            steps.append("Open the unread primary documents with fetch_page.")
+        if not st.web_searches:
+            steps.append("If you have a web search tool, use it now and report it in web_searches.")
+        steps.append("In the answer, say where you looked, what you didn't try, and which topics came up empty.")
+        return {
+            "topics": rows, "topics_still_empty": empty,
+            "searched": [{k: v for k, v in q.items() if not k.startswith("_")} for q in st.searches[-30:]],
+            "own_web_searches": st.web_searches[-20:],
+            "never_tried": never, "unread_primary_documents": unread, "next_steps": steps,
+        }
 
     @mcp.tool(tags=TAGS)
     async def request_human(

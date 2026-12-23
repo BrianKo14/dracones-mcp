@@ -3,7 +3,9 @@
 Goal: what's getting attention, how much, among whom, and how recently. Separate the volume of engagement from whether it reached the target audience.
 
 News
-- `news_search(query, days=7)` lists stories (GDELT, global, near-real-time).
+- `news_search(query, days=7)` lists stories with their URLs (GDELT, global, near-real-time). For one outlet add `domain:nytimes.com`.
+- When GDELT is busy it falls back to Google News, which has no article links. Each headline then comes with a `web_search` query: run it with your own web search, open the article, and only then cite it.
+- Run your own web search too. Neither index has everything.
 - `news_search(query, mode="volume_timeline", days=30)` shows when a story peaked. `mode="tone_timeline"` shows its tone.
 - `feeds_recent(days=7)` covers what AI-policy insiders are discussing. Techmeme shows what dominates tech news.
 

@@ -4,8 +4,8 @@ MCP server for Dracones / AI-safety comms teams.
 
 | Toolset | What it does |
 |---|---|
-| core | A curated list of about 70 sources, playbook for tasks, page and PDF reading, double-checking quotes, handing steps to a human. |
-| aisafety | Search and reading for LessWrong, the Alignment Forum and the EA Forum, plus AI-safety newsletters. `org_search` searches inside 17 org and pollster sites that have no API (FLI, AIPI, Pew, YouGov, Gallup, Epoch…). |
+| core | A curated list of about 90 sources, playbook for tasks, page, PDF and spreadsheet reading (with poll tables as clean rows), double-checking quotes, numbers, dates and attributions, a coverage checklist, handing steps to a human. |
+| aisafety | Search and reading for LessWrong, the Alignment Forum and the EA Forum, plus AI-safety newsletters. `org_search` searches inside 33 org and pollster sites that have no API (FLI, AIPI, Pew, YouGov, Gallup, Quinnipiac, Navigator, Epoch…). |
 | research | Searching papers, fetching them, following their citations and downloading them. |
 | media | News search, video search and video transcripts. |
 | social | Social posts, comments and creator stats, plus X search. |
@@ -69,26 +69,37 @@ Playbooks are also exposed as MCP prompts (`playbook_finding_quotes`, …). In C
 
 ## Toolsets
 
-Every tool belongs to a toolset. `DRACONES_TOOLSETS=core,aisafety,research,media,social,surveys` (default: all) decides what's exposed. `core` is always on. The default surface is **23 tools** (plus `survey_label`, `paper_download` and `paperqa_ask` when their extras are installed). We should try to keep it small and focused, because many tools make every LLM worse at picking the right one. Run `uv run dracones-mcp list-tools` to see the current set.
+Every tool belongs to a toolset. `DRACONES_TOOLSETS=core,aisafety,research,media,social,surveys` (default: all) decides what's exposed. `core` is always on. The default surface is **24 tools** (plus `survey_label`, `paper_download` and `paperqa_ask` when their extras are installed). We should try to keep it small and focused, because many tools make every LLM worse at picking the right one. Run `uv run dracones-mcp list-tools` to see the current set.
 
 <details>
-<summary><b><code>core</code></b>: knowledge map, verification, human handoff (always on)<br><sub><code>find_sources</code> · <code>get_guide</code> · <code>fetch_page</code> · <code>verify_quote</code> · <code>verify_citation</code> · <code>sources_retrieved</code> · <code>request_human</code> · <code>services</code></sub></summary>
+<summary><b><code>core</code></b>: knowledge map, verification, human handoff (always on)<br><sub><code>find_sources</code> · <code>get_guide</code> · <code>fetch_page</code> · <code>verify_quote</code> · <code>verify_citation</code> · <code>sources_retrieved</code> · <code>research_coverage</code> · <code>request_human</code> · <code>services</code></sub></summary>
 
 <br/>
 
-- **`find_sources(topic, kind?)`**: keyword search over a curated registry (`src/dracones_mcp/data/sources.yaml`, about 70 entries; the 17 with a `search:` block are also searchable inside with `org_search`). It covers AI-safety forums and newsletters, orgs, polling (Pew, YouGov, AIPI, Gallup, AP-NORC…), persuasion research, analog campaigns (Yale climate comms, Truth Initiative), legislation (Congress.gov, GovInfo hearings, Open States), incident databases, news, ad libraries, survey panels and methods guides. Each entry says **which tool to use** for it and gives caveats (bias, paywall, advocacy-funded…). Topic tags score above name/notes matches.
+- **`find_sources(topic, kind?)`**: keyword search over a curated registry (`src/dracones_mcp/data/sources.yaml`, about 90 entries; the 33 with a working `search:` block are also searchable inside with `org_search`). It covers AI-safety forums and newsletters, orgs, polling (Pew, YouGov, AIPI, Gallup, AP-NORC, Quinnipiac, Marist, Morning Consult, Echelon, Navigator…), persuasion research, analog campaigns (Yale climate comms, Truth Initiative), legislation (Congress.gov, GovInfo hearings, Open States), incident databases, news, ad libraries, survey panels and methods guides. Each entry says **which tool to use** for it and gives caveats (bias, paywall, advocacy-funded…). Topic tags score above name/notes matches.
 <br/><br/>
 - **`get_guide(name?)`**: playbooks in `data/guides/*.md`, one per Notion task category (`finding-studies`, `public-opinion`, `finding-quotes`, `media-coverage`, `influencers`, `ideation`, `predicting-reactions`, `sentiment`, `survey-writing`) plus `overview` and `human-handoff`. The names are an enum in the tool schema, and loose spellings (`finding studies`, `Finding_Studies`) are normalized. Each gives a tool sequence, quality checklists and pitfalls. Also exposed as resources (`dracones://guides/{name}`) and prompts.
 <br/><br/>
-- **`fetch_page(url, max_chars, offset, find?)`**: HTML → readable markdown (selectolax + markdownify, with nav/footer/scripts stripped). PDFs → text per page (pypdf, ligatures normalized), with a note that tables may come out scrambled. LessWrong/AF/EA Forum post URLs are routed to the forum's markdown API. Long pages are paged with `offset`.
-  - `find="term|synonym"` returns only where the text occurs: PDF page, `char_offset` (then read around it with `offset`) and a snippet. Multi-word terms match across line breaks. Made for 50-page poll toplines and reports.
+- **`fetch_page(url, max_chars, offset, find?, pages?, tables?)`** (`core/documents.py`, `core/pdf.py`, `core/page_parts.py`): web pages → readable markdown, PDFs → text per page, `.xlsx`/CSV/public Google Sheets → rows, Datawrapper charts → their data. LessWrong/AF/EA Forum URLs go through the forums' own APIs. Long pages are paged with `offset`.
+  - `find="term|synonym"` returns only where the text occurs: PDF page, `char_offset` (then read around it with `offset`) and a snippet. Multi-word terms match across line breaks.
+  - `tables=true, pages="4-6"` rebuilds a PDF's tables as rows and columns, with blank cells left blank. Plain text extraction drops them, which shifts every number after the gap. Tables with drawn borders are read from the borders (AP-NORC). The rest are rebuilt from word positions (YouGov, Navigator, Quinnipiac, AIPI). `table_pages` says where the tables are.
+  - **Charts aren't dropped silently.** Each one leaves a `[CHART 2 not shown: …]` marker in the text and an entry with its link in `charts_not_shown`. "See chart 37" mentions and PDF pages that are mostly pictures are flagged too.
+  - **Primary documents.** Links to toplines, crosstabs, questionnaires and full reports are listed under `primary_documents`, and `next_step` tells the model to open them before citing the page's numbers, until it has.
+  - `published` gives the page's date, and `age_note` warns when it's over a year old.
+  - Failures say what happened (refused, bot wall, 404, unreachable) and what to try instead. A dead site costs at most about 35 s.
 <br/><br/>
-- **`verify_quote(quote, url | text)`**: normalizes case, punctuation and curly quotes, then runs an exact-substring check and falls back to `rapidfuzz.partial_ratio_alignment`. Verdicts: `exact` (≥97), `near_verbatim` (≥88), `paraphrase_or_partial` (≥70), `not_found`. It returns the surrounding context. For YouTube URLs it checks the transcript and returns a **timestamped link** to the matching moment.
+- **`verify_quote(quote?, url | text, claim?, speaker?, date?)`** (`core/quotes.py`): checks what's about to be written against its source. Every result is in the source's own wording (`matched_text`), so it can be copied.
+  - `quote`: `exact`, `near_verbatim` (small differences, listed in `differences`), `altered` (a number, a negation or a direction word such as support/oppose is different; see `problems`), `paraphrase_or_partial`, `not_found`. "61%", "61 percent" and "sixty-one percent" are the same. A `warning` appears when the source has a "not" right before the quoted words. Quotes with "…" are checked piece by piece, in order.
+  - `claim`: every number in it must be in the source, otherwise `number_not_in_source`. Then the checker model (see `verify_citation`) judges the closest passages. Without a checker, it returns the passages to compare.
+  - `speaker`: whether the source names them near the quote, elsewhere, or not at all. `date`: whether it matches the publication date or appears in the text, in any common format.
+  - For YouTube URLs it checks the transcript and returns a **timestamped link**.
 <br/><br/>
 - **`verify_citation(title | doi, first_author?, year?, claim?, full_text?)`**: resolves a DOI via OpenAlex (Crossref fallback) and checks the title, first author and year against it, or fuzzy-matches the title against OpenAlex candidates, with penalties for an author or year mismatch and for datasets/reviews. Verdicts: `verified`, `likely_match_check_details`, `doi_title_mismatch` (real DOI, different paper, with `title_matches` when the title points elsewhere), `not_found_possibly_fabricated`. Returns compact metadata, never the abstract, to save the agent's context.
   With `claim`, a small model (`DRACONES_CHECKER_MODEL`, default Claude Haiku 5.5) reads the abstract, plus about 3 excerpts of the open-access full text with `full_text=true` (picked by word overlap, reference list dropped). It returns `supports` / `partially` / `contradicts` / `not_addressed` and the sentence that shows it. That sentence is then checked against the text with `verify_quote`'s matcher. If it isn't there, the verdict becomes `uncertain`. Results are cached for 30 days. Checker backend (`DRACONES_CHECKER`): `auto` (default) uses the `claude` CLI on the user's Claude subscription when the server was started by Claude Code (`CLAUDECODE=1`), else the Anthropic API if `ANTHROPIC_API_KEY` is set, else skips the claim check. `claude-cli`, `api`, `off` force one. Measured cost: about 1.3k Haiku tokens per check on an abstract, 2.5k with full text (the CLI adds about 550 of these), and 150–850 characters back to the agent.
 <br/><br/>
-- **`sources_retrieved(limit)`**: the URLs tools opened or returned as results this session, grouped by tool and deduplicated, read from the provenance log. Links that only appear inside a fetched page's text don't count (nobody opened them), and failed calls record nothing. The agent uses it to check its citations before answering.
+- **`sources_retrieved(limit)`**: the URLs tools opened or returned as results this session, grouped by tool and deduplicated, read from the provenance log. Links that only appear inside a fetched page's text don't count (nobody opened them), and failed calls record nothing. The agent uses it to check its citations before answering. It also lists primary documents that were linked but never opened.
+<br/><br/>
+- **`research_coverage(topics?, answered?, web_searches?, start_over?)`** (`core/coverage.py`): a checklist for a research question. The model says which topics a complete answer needs, and the tool shows which are still empty, what was searched, which routes were never tried (its own web search included, which it reports through `web_searches`) and which primary documents are unread. Search results repeat the empty topics as a reminder. The `public-opinion` guide has a default topic list.
 <br/><br/>
 - **`request_human(kind, instructions, url?)`**: hands a step to a human (hard-to-access source worth fetching by hand, login, CAPTCHA/bot wall, forbidden site, paywall, judgement call, offline action). See *Human handoff* below.
 <br/><br/>
@@ -105,26 +116,30 @@ Every tool belongs to a toolset. `DRACONES_TOOLSETS=core,aisafety,research,media
 <br/>
 
 - **`forum_search(query, site, type, limit, page)`**: calls the forums' agent-oriented markdown API (`/api/search`). It returns posts, comments, tags, users or sequences with author, karma and date. Relative links are rewritten to canonical `https://…/posts/<id>` URLs so they can be cited.
-  - The EA Forum is a separate site and database (`forum.effectivealtruism.org`), so LessWrong results never include it. `site="both"` searches LessWrong (which also carries AF posts) and the EA Forum in parallel. If the EA Forum is behind its bot checkpoint, the LessWrong half still comes back.
+  - The EA Forum is a separate site and database (`forum.effectivealtruism.org`), so LessWrong results never include it. `site="both"` searches LessWrong (which also carries AF posts) and the EA Forum in parallel. If one site fails, the other's results still come back.
+  - **EA Forum**: the main site shows scripts a bot checkpoint, so we use `forum-bots.effectivealtruism.org`, the read-only mirror its operators run for bots and agents (at most 1 request per second, as its robots.txt asks). Search, posts, comments, tags and listings all work there. Links in the output point to `forum.effectivealtruism.org`.
 <br/><br/>
-- **`org_search(query, sources?, kind?, since?, limit)`**: searches *inside* AI-safety orgs and pollsters, most of which have no API. It runs every source in the registry that has a `search:` block (or only `sources=[ids]` / `kind="polling"`) concurrently. Results are page/PDF links ranked by match, and errors are reported per source without failing the rest. One adapter per site type (each checked against the live sites on 2026-12-01).
+- **`org_search(query, sources?, kind?, since?, limit)`**: searches *inside* AI-safety orgs and pollsters, most of which have no API. It runs every source in the registry that has a `search:` block (or only `sources=[ids]` / `kind="polling"`) concurrently. Results are page/PDF links ranked by match and age, and errors are reported per source without failing the rest. One adapter per site type (each checked against the live sites on 2026-12-23).
+  - **Time limits**: each source has its own (`timeout:` in `sources.yaml`, default 10 s, at most 15 s). What's ready is returned. Slow sites are listed under `unfinished` and keep loading in the background, so a second call gets them from the cache.
+  - **It says what it isn't**: every response starts with `scope_warning` (these sites only, not the web) and has `run_these_too`, with ready queries for the model's own web search.
+  - **Age**: results older than about six months rank lower, and anything over a year old is marked `stale`. Sitemap dates are labelled `last modified`, because sites re-stamp old pages, and never rank as high as a real recent date.
 
 <details>
 <summary><code>org_search</code> adapters, scoring, and adding a site</summary>
 
 | Method | How | Sources |
 |---|---|---|
-| `wordpress` | WordPress REST search `/wp-json/wp/v2/search`. FLI's "API" is this, and it includes its custom types (open letters, AI Safety Index, documents), returned as `type`. `strict` sites keep only title matches because their ranking is noise. | FLI, Rethink Priorities, AI Impacts, Pew (strict), AP-NORC (strict) |
+| `wordpress` | WordPress REST search `/wp-json/wp/v2/search`. FLI's "API" is this, and it includes its custom types (open letters, AI Safety Index, documents), returned as `type`. `strict` sites keep only title matches because their ranking is noise. | FLI, Rethink Priorities, AI Impacts, Pew (strict), AP-NORC (strict), Marist, Navigator, Harris, Emerson, Marquette, Siena (strict), KFF (strict), Public Consultation, Elon |
 | `substack` | `/api/v1/archive?search=` | ControlAI (controlai.news), AI Safety Newsletter (CAIS), Epoch |
-| `sitemap` | scores the slug words of the URLs in the site's sitemap (follows sitemap indexes, optional `filter`/`path`, `host_rewrite` for HAI's broken `127.0.0.1` hosts), 24 h cache | AIPI, CAIS, ControlAI, PauseAI, Gallup (`space=POLL`, ~18k URLs), YouGov (`en-us/sitemap-articles.xml`), Ipsos US, Epoch, Epoch polling, AI Index |
-| `listing` | scores the links on an index page (anchor text + URL; generic anchors like "PDF" take the URL's words) | GovAI `/research`, PauseAI `/polls-and-surveys` + `/quotes`, Epoch `/data/polling`, AI Index |
+| `sitemap` | scores the slug words of the URLs in the site's sitemap (follows sitemap indexes, optional `filter`/`path`, `host_rewrite` for HAI's broken `127.0.0.1` hosts), 24 h cache | AIPI, CAIS, ControlAI, PauseAI, Gallup (`sitemap-content-poll`, ~18k URLs), YouGov (`en-us/sitemap-articles.xml`), Ipsos US, Morning Consult, Echelon, Data for Progress, Searchlight, IFS, Epoch, Epoch polling, AI Index. If a site renames its sitemaps and the `filter` matches nothing, that's reported as an error |
+| `listing` | scores the links on an index page (anchor text + URL; generic anchors like "PDF" take the URL's words) | GovAI `/research`, PauseAI `/polls-and-surveys` + `/quotes`, Epoch `/data/polling`, Quinnipiac, Washington Post polls (joint polls with ABC and Ipsos), AI Index |
 | `rss` | keyword-filtered feed | AIPI |
 
 - Scoring: title + snippet + URL slug against the query, with words weighted by rarity on that site. On YouGov "poll" is in thousands of URLs, so a page matching only "poll" drops out. Folds "artificial intelligence"→"ai" and "super intelligence"→"superintelligence". Title/URL-only methods need at least half the weighted query. Each source's best hit is shown first, so big sites don't crowd out small ones.
 <br/><br/>
 - Sitemap and listing fetches respect robots.txt. Bot walls raise `BlockedError` (shown per source).
 <br/><br/>
-- Every response has `search_elsewhere`: ready `site:` queries for the agent's own web search, a `news_search` query, a `forum_search(site="both")` call, and a reminder that pollsters outside the registry (Morning Consult, Quinnipiac, Marist, Navigator, Data for Progress, Reuters/Ipsos…) need a web search.
+- Monmouth is in the registry but not searchable: its site search returns nothing to scripts, and we found no reports after December 2024. The entry says so and points to a web search.
 <br/><br/>
 - Add a site by adding a `search:` block to its entry in `sources.yaml`. No code change is needed (the format is documented at the top of the file).
 
@@ -134,12 +149,11 @@ Every tool belongs to a toolset. `DRACONES_TOOLSETS=core,aisafety,research,media
 
 - **`forum_post(post, include_comments, comment_sort, comment_limit)`**: `/api/post/<id>?compact=1` plus `/api/post/<id>/comments?sort=top|new|old`. Accepts a URL, 17-char id or slug. Paged with `offset`.
 <br/><br/>
-- **`forum_list(site, view, after, before, tag, min_karma)`**: `top`/`new` within a date window goes through **ForumMagnum GraphQL** (`posts(input:{terms:{view, after, before, karmaThreshold}})`). `curated` and `tag` go through the markdown API.
+- **`forum_list(site, view, after, before, tag, min_karma)`**: `top`/`new` within a date window goes through **ForumMagnum GraphQL** (`posts(input:{terms:{view, after, before, karmaThreshold}})`). `curated` and `tag` go through the markdown API (GraphQL on the EA Forum).
 - **LessWrong outages:** lesswrong.com and alignmentforum.org share one database. If lesswrong.com is unreachable (no connection, or 429/5xx after a retry), every forum call and `fetch_page` on a LessWrong post falls back to the same endpoint on alignmentforum.org. For the next 10 minutes, calls go straight there. Posts, comments and search are complete on the mirror. Listings (`forum_list` top/new/tag/curated) only include AF posts, and the response says so. Links stay on lesswrong.com for citing.
 <br/><br/>
 - **`feeds_recent(sources?, days, query?)`**: fetches the RSS feeds in the registry concurrently: AI Safety Newsletter, Transformer, Import AI, Zvi, Power Law, Understanding AI, Hyperdimensional, Obsolete, AI Futures, Epoch, ACX, ControlAI and Techmeme. It filters by date and keywords and sorts newest first.
 <br/><br/>
-- EA Forum note: the site sometimes serves a Vercel bot checkpoint. We **detect and report it** (`BlockedError` → suggests `request_human` or the browser) and never try to get around it.
 
 </details>
 
@@ -152,7 +166,7 @@ Every tool belongs to a toolset. `DRACONES_TOOLSETS=core,aisafety,research,media
 - **`papers_search(query, source, from_year, to_year, field, preprints_only, open_access_only, sort)`**:
   - Default source is **OpenAlex**: free, covers social science, psychology, communication, public health and marketing, plus preprints. `field` maps to OpenAlex field ids (psychology=32, social sciences=33, …). `preprints_only` filters `type:preprint` (PsyArXiv/SocArXiv/SSRN/arXiv). `sort` can be relevance, citations or recent.
   - `source="semanticscholar"|"both"` adds Semantic Scholar (TLDRs, different ranking) and runs in parallel.
-  - Each result has title, authors, year, venue, cited_by, DOI, OA PDF link, topic, and an abstract rebuilt from OpenAlex's inverted index.
+  - Each result has title, first authors, year, venue, cited_by, DOI, OA PDF link and the first ~300 characters of the abstract (or Semantic Scholar's TLDR), which is enough to choose from. The model then calls `paper(<doi>)` for the full abstract. `abstracts="full"|"none"` changes that. With `source="both"`, a paper found by both is listed once.
 <br/><br/>
 - **`paper(paper, citations?, sort, limit)`**: one work by DOI, OpenAlex id or arXiv id (arXiv ids are mapped to `10.48550/arXiv.*` DOIs), with full metadata and abstract.
   - `citations="citing"|"references"` walks the citation graph instead (OpenAlex `cites:` / `cited_by:` filters). `citing` finds replications and critiques. `references` finds the foundations. `sort` is citations or recent.
@@ -180,8 +194,8 @@ Every tool belongs to a toolset. `DRACONES_TOOLSETS=core,aisafety,research,media
   - **No captions, podcasts, other audio** (only with `--extra whisper`): yt-dlp downloads the audio and faster-whisper transcribes it locally (`whisper_model`, default `base`). Free but slow, cached for 30 days, and the response notes that it's a machine transcription. Without Whisper, these cases return an error that says how to install it.
 <br/><br/>
 - **`news_search(query, days, mode, source, sort)`**:
-  - **GDELT DOC 2.0** supports full query syntax (`sourcecountry:US`, `domain:`, phrases). `mode="articles"` returns stories. `volume_timeline`/`tone_timeline` return coverage per day, which shows when a story peaked.
-  - GDELT allows about 1 request per 5 s per IP and keeps refusing for a while after a burst. We space calls 6 s apart across every server process on the machine (shared through the cache DB, since A/B arms and parallel sessions share the IP). After a 429 we don't retry: every process skips GDELT for 2 minutes and fails fast. Article searches **fall back to Google News RSS** when GDELT is rate-limited or unreachable, and timeline errors say which of the two happened. `source="googlenews"` queries it directly. Google News results have headline, outlet, outlet site and date but **no article link**: its redirect links are long and open a consent page instead of the article, so we drop them. Default `limit` is 10.
+  - **GDELT DOC 2.0** supports full query syntax (`sourcecountry:US`, `domain:`, phrases) and returns article URLs. `site:` and `domain:` both work with either source: we translate them. `mode="articles"` returns stories. `volume_timeline`/`tone_timeline` return coverage per day, which shows when a story peaked.
+  - GDELT allows about 1 request per 5 s per IP and keeps refusing for a while after a burst. We space calls 6 s apart across every server process on the machine (shared through the cache DB, since A/B arms and parallel sessions share the IP). After a 429 we don't retry: every process skips GDELT for 2 minutes and fails fast. Article searches **fall back to Google News RSS** when GDELT is rate-limited or unreachable, and timeline errors say which of the two happened. `source="googlenews"` queries it directly. Google News results have headline, outlet, outlet site and date but **no article link**: its redirect links open a consent page instead of the article, so we drop them. Instead, each headline has a ready-made `web_search` query (`"headline" site:outlet.com`) for the model to find and read the article. (Bing News has real links, but its terms only allow personal RSS readers.) Default `limit` is 10.
 
 </details>
 
@@ -194,11 +208,12 @@ Every tool belongs to a toolset. `DRACONES_TOOLSETS=core,aisafety,research,media
 - **`x_search(request, from_date, to_date, only_handles, exclude_handles, image/video understanding)`**:
   - Calls the xAI Responses API with the server-side `x_search` tool (keyword, semantic, user and thread search). Grok gets instructions to report only fetched posts, with URL, handle, date, a verbatim excerpt and engagement.
   - We return Grok's text as `findings_model_generated` plus the **cited post URLs** (from `url_citation` annotations) and usage counts.
+  - Slow (1–3 minutes), so repeats are cached: the same question returns at once and costs nothing for 6 hours, or 7 days when `to_date` is in the past. Case, spacing and handle order don't matter. `fresh=true` searches again. A timeout isn't retried, because that doubles the wait and the bill.
   - Model comes from `XAI_MODEL`. About $0.05–0.15 per call (X Search bills $5 per 1k posts fetched, plus tokens).
 <br/><br/>
 - **`social_fetch(endpoint?, params?, platform?, search?, raw?)`**: one tool for about 130 ScrapeCreators endpoints (`data/scrapecreators_endpoints.json`, built from their OpenAPI spec; shopping, music, GitHub and similar are left out), instead of 130 separate tools. They cover profiles, posts, keyword/hashtag search, trending feeds, comments, transcripts, **TikTok audience demographics**, **creator email finder**, and the **Meta / Google / LinkedIn / TikTok / Reddit ad libraries**.
   - Without `endpoint` it browses the catalog (free, no key needed): no args lists platforms, `platform=`/`search=` list endpoints with their params (`*` = required).
-  - With `endpoint` + `params` it calls the endpoint. It checks the endpoint and the required and known params against the catalog, adds `trim=true` where supported, and strips media/tracking noise from the response (avatars, CDN URLs, bitrates…) while keeping text, counts, ids, links and **cursors** for paging.
+  - With `endpoint` + `params` it calls the endpoint. It checks the endpoint and the required and known params against the catalog, adds `trim=true` where supported, and strips media/tracking noise from the response (avatars, CDN URLs, bitrates…) while keeping text, counts (zeros included), ids, links and **cursors** for paging.
 <br/><br/>
 - **`social_comments(url, max_comments, min_likes)`**: detects the platform (TikTok, Instagram, YouTube, Facebook or Reddit), follows each platform's cursor scheme across pages, and normalizes every comment to `{text, author, likes, replies, date}` sorted by likes. Its output feeds straight into `survey_label`.
 <br/><br/>
@@ -286,6 +301,8 @@ All three paths are covered by tests.
 <br/><br/>
 - The human is asked when a call is estimated above `DRACONES_COST_CONFIRM_USD` (default $0.10), or when the session would pass `DRACONES_SESSION_BUDGET_USD` (default $2).
 <br/><br/>
+- Parallel calls count each other: an estimate is reserved before the call runs and released if it fails. Only one prompt is open at a time, and calls waiting behind it check again once it's answered. Two "once" approvals allow two calls.
+<br/><br/>
 - Answers are `approve_once`, `approve_for_session` or `decline`.
 <br/><br/>
 - When the call doesn't run, the guard returns its message as an error result, so it never conflicts with the tool's output schema.
@@ -318,7 +335,11 @@ On the 2026 protocol MCP is stateless (`session_id` changes on every request). E
 
 <br/>
 
-One async httpx client, retries with backoff on 429/5xx (honoring `Retry-After`), per-service throttling, and a sqlite response cache (`~/.dracones-mcp/cache.sqlite`; TTLs range from 15 min for news to 24 h for papers; secrets are never part of cache keys).
+One async httpx client, retries with backoff on 429/5xx (honoring `Retry-After`), per-service throttling, and a sqlite response cache (`~/.dracones-mcp/cache.sqlite`; TTLs range from 15 min for news to 24 h for papers; secrets are never part of cache keys). Entries are compressed, and expired ones are deleted the first time a server opens the cache and every few hundred writes.
+
+PDFs are files in `~/.dracones-mcp/pdfs` (kept 7 days, at most 300 MB), never database rows, and their extracted text is cached. Parallel reads of the same URL share one download.
+
+Certificates are checked against the system's trust store (`truststore`), which also handles sites that forget to send an intermediate certificate.
 
 </details>
 
@@ -328,7 +349,7 @@ One async httpx client, retries with backoff on 429/5xx (honoring `Retry-After`)
 
 <br/>
 
-We look for checkpoint markers (Vercel, Cloudflare, CAPTCHA pages). When we find one we raise `BlockedError`, which points the agent to `request_human` or the browser. We never try to get around it.
+We look for checkpoint markers (Vercel, Cloudflare, CAPTCHA pages). When we find one we raise `BlockedError` right away, without retrying. A plain 403 raises `RefusedError`, which says it's the site's choice and not an API-key problem. Both point the agent to its own web search for another copy, then to `request_human` or the browser. We never try to get around a wall.
 
 </details>
 
@@ -358,7 +379,7 @@ Every long text is clipped with an explicit "truncated, raise max_chars / use of
 
 <br/>
 
-They state the rules: read the playbook first, verify quotes, cite only what was retrieved, never bypass walls or approve spending yourself, and label simulated respondents.
+They state the rules: read the playbook first, list the topics to cover, always search the web too, open the primary documents, prefer recent evidence, give complete answers (Claude Code asks for very short ones by default), verify quotes and numbers, cite only what was retrieved, never bypass walls or approve spending yourself, and label simulated respondents.
 
 </details>
 
@@ -372,7 +393,9 @@ src/dracones_mcp/
   config.py            settings from env / .env (repo root or ~/.dracones-mcp/.env)
   proxies.py           vendor MCP gateway (OAuth, bearer, stdio), allowlists, `auth` command
   core/                http (retries, throttle, cache, bot walls), human (elicitation), cost (spend guard),
-                       provenance (JSONL log), output (clipping, html→md, stdout guard)
+                       provenance (JSONL log), output (clipping, html→md, stdout guard),
+                       documents (any URL → text), pdf (file cache, tables), page_parts (charts, primary
+                       documents, dates), quotes (matching), coverage (checklist), recency (age)
   tools/               core_tools, service_tools, forums, orgs (org_search adapters), papers, paperqa_tools, media, social, surveys
   data/                sources.yaml, guides/*.md, scrapecreators_endpoints.json
 tests/                 offline unit + in-memory MCP tests, stdio end-to-end test, live tests (-m live)
@@ -388,7 +411,7 @@ uv run python scripts/compare/server.py      # opens http://127.0.0.1:8765
 
 It runs once per CLI (Claude Code, Codex) **without** and once **with** the Dracones MCP, in parallel, in a clean environment. Showcasts results + follows trace, time, tokens, cost.
 
-- **Claude**: empty temp folder as the working directory, `--setting-sources ""` (no user or project settings, plugins, CLAUDE.md or account-synced skills), `--strict-mcp-config`, auto-memory off, no saved session. Built-in tools are limited to `WebSearch,WebFetch`.
+- **Claude**: empty temp folder as the working directory, `--setting-sources ""` (no user or project settings, plugins, CLAUDE.md or account-synced skills), `--strict-mcp-config`, auto-memory off, no saved session. Built-in tools are limited to `WebSearch,WebFetch`. Claude Code's own prompt asks for very short answers, so the **length** picker (default: full) tells both arms to give complete ones. "default" leaves Claude Code's style alone.
 - **Codex**: empty temp folder, `--ignore-user-config --ignore-rules --ephemeral`, ChatGPT apps/plugins/hooks turned off, live web search, read-only sandbox.
 
 Both use your existing CLI logins. To change the tool set or which features are off, edit the constants at the top of `scripts/compare/server.py`.

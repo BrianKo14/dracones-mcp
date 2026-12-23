@@ -32,12 +32,16 @@ def register(mcp: FastMCP) -> None:
         if action == "approve":
             if not user_confirmed or not tool:
                 raise ToolError("Ask the user first; then call with tool=<paid tool> and user_confirmed=true.")
-            (st.approved_session if scope == "session" else st.approved_once).add(tool)
+            if scope == "session":
+                st.approved_session.add(tool)
+            else:
+                st.approved_once[tool] += 1
             st.extra_budget += max(0.0, extra_budget_usd)
         return {
             "spent_usd_est": round(st.spent, 4),
+            "running_usd_est": round(st.reserved, 4),
             "budget_usd": round(st.budget, 2),
             "approved_for_session": sorted(st.approved_session),
-            "approved_once": sorted(st.approved_once),
+            "approved_once": sorted(st.approved_once.elements()),
             "recent_calls": st.log[-20:],
         }

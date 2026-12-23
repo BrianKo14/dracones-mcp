@@ -25,6 +25,7 @@ from typing import Any
 from fastmcp.server.middleware import Middleware, MiddlewareContext
 
 from dracones_mcp.config import get_settings
+from dracones_mcp.core import coverage
 
 # Backslash is excluded so JSON escapes (a "\n" after a URL in serialized output) don't stick to it.
 URL_RE = re.compile(r"https?://[^\s\"'<>)\]}\\]+")
@@ -60,7 +61,7 @@ def extract_urls(text: str) -> list[str]:
 
 _WHOLE_URL_RE = re.compile(r"https?://\S+")
 # Tools whose output only echoes earlier results: recording it would just churn the buffer.
-_SKIP_TOOLS = {"sources_retrieved"}
+_SKIP_TOOLS = {"sources_retrieved", "research_coverage"}
 
 
 def _whole_url(value: Any) -> str | None:
@@ -71,12 +72,18 @@ def _whole_url(value: Any) -> str | None:
     return None
 
 
+# Links a page points to but nobody opened yet: not retrieved, so not citable.
+_UNOPENED_KEYS = {"primary_documents", "unread_primary_documents", "charts_not_shown"}
+
+
 def _collect_whole_urls(obj: Any, out: dict[str, None]) -> None:
     """Collect string values that are entirely a URL. URLs embedded in prose are skipped."""
     if len(out) >= MAX_URLS_PER_CALL:
         return
     if isinstance(obj, dict):
-        for v in obj.values():
+        for k, v in obj.items():
+            if k in _UNOPENED_KEYS:
+                continue
             _collect_whole_urls(v, out)
     elif isinstance(obj, (list, tuple)):
         for v in obj:
@@ -161,6 +168,7 @@ class ProvenanceMiddleware(Middleware):
             if name not in _SKIP_TOOLS:
                 for u in urls:
                     _session_urls[sess].append((name, u))
+            coverage.record(sess, name, args, getattr(result, "structured_content", None), failed)
             record = {
                 "ts": datetime.now(timezone.utc).isoformat(),
                 "session": sess,

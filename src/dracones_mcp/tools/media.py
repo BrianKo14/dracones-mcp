@@ -22,9 +22,10 @@ import feedparser
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 
-from dracones_mcp.core import http
+from dracones_mcp.core import coverage, http
 from dracones_mcp.core.cost import register_cost
 from dracones_mcp.core.output import clip, stdout_to_stderr
+from dracones_mcp.core.provenance import session_key
 
 TAGS = {"media"}
 RO = {"readOnlyHint": True, "openWorldHint": True}
@@ -315,7 +316,7 @@ def register(mcp: FastMCP) -> None:
     async def news_search(
         query: Annotated[
             str,
-            'GDELT syntax: words, "exact phrases", OR, -exclude, sourcecountry:US, domain:nytimes.com',
+            'Words, "exact phrases", OR, -exclude, domain:nytimes.com (or site:), sourcecountry:US (GDELT only)',
         ],
         days: Annotated[int, "Look-back window in days (GDELT covers roughly the last 3 months)"] = 7,
         mode: Annotated[
@@ -328,11 +329,14 @@ def register(mcp: FastMCP) -> None:
     ) -> dict[str, Any]:
         """News coverage of a topic or event. GDELT (default) monitors global online
         news and also returns coverage-volume and tone timelines, which help answer
-        'how big was this story and when did it peak'. Gives headlines and URLs. Use
-        fetch_page for full text. Google News RSS is a second source focused on recency
-        (headlines and outlets only, no article links)."""
+        'how big was this story and when did it peak'. Gives headlines and article URLs: read
+        them with fetch_page. Google News is the backup and is better on recency, but it has no
+        usable article links, so each headline comes with a ready-made `web_search` query: run it
+        with your own web search to get the URL. This isn't all news: also search the web yourself."""
+        reminder = coverage.reminder(session_key())
         if source == "googlenews":
-            return await _google_news(query, days, limit)
+            return {**await _google_news(query, days, limit), **reminder}
+        query = to_gdelt(query)
 
         gmode = {"articles": "ArtList", "volume_timeline": "TimelineVolRaw", "tone_timeline": "TimelineTone"}[mode]
         params = {"query": query, "mode": gmode, "format": "json", "timespan": f"{days}d",
@@ -350,9 +354,9 @@ def register(mcp: FastMCP) -> None:
             why = ("GDELT is rate-limiting this IP" if limited
                    else f"GDELT is unreachable ({str(e)[:150]})")
             if mode == "articles":
-                out = await _google_news(_strip_gdelt_operators(query), days, limit)
+                out = await _google_news(query, days, limit)
                 out["note"] = f"{why}; fell back to Google News. " + out.get("note", "")
-                return out
+                return {**out, **reminder}
             if limited:
                 raise http.UpstreamError(
                     f"{why}. It allows about 1 request per 5 s per IP, counted across every "
@@ -372,7 +376,7 @@ def register(mcp: FastMCP) -> None:
             arts = [{"title": a.get("title"), "url": a.get("url"), "domain": a.get("domain"),
                      "date": _gdelt_date(a.get("seendate")), "country": a.get("sourcecountry"),
                      "language": a.get("language")} for a in data.get("articles") or []]
-            return {"source": "gdelt", "count": len(arts), "articles": arts}
+            return {"source": "gdelt", "count": len(arts), "articles": arts, **reminder}
         series = []
         for s in data.get("timeline") or []:
             series.append({"series": s.get("series"),
@@ -382,7 +386,7 @@ def register(mcp: FastMCP) -> None:
 
 
 async def _google_news(query: str, days: int, limit: int) -> dict[str, Any]:
-    q = quote_plus(f"{query} when:{days}d")
+    q = quote_plus(f"{to_google(query)} when:{days}d")
     raw = await http.get_text(
         f"https://news.google.com/rss/search?q={q}&hl=en-US&gl=US&ceid=US:en",
         cache_ttl=900, service="Google News",
@@ -390,9 +394,9 @@ async def _google_news(query: str, days: int, limit: int) -> dict[str, Any]:
     feed = feedparser.parse(raw)
     return {"source": "googlenews", "count": min(limit, len(feed.entries)),
             "articles": [_google_news_item(e) for e in feed.entries[:limit]],
-            "note": ("Google News gives no direct article links (its redirect links are long and open a "
-                     "consent page, not the article). To read one, find it by headline on the outlet's "
-                     "site or with your web search, then fetch_page it.")}
+            "note": ("Google News gives no usable article links (its redirects open a consent page). To read "
+                     "an article, run its `web_search` text with your own web search and fetch_page the URL "
+                     "you find. Don't cite a headline you haven't opened.")}
 
 
 def _google_news_item(e: Any) -> dict[str, Any]:
@@ -405,7 +409,9 @@ def _google_news_item(e: Any) -> dict[str, Any]:
     site = urlparse(src.get("href") or "").netloc.removeprefix("www.") or None
     published = e.get("published_parsed")
     date = time.strftime("%Y-%m-%d %H:%M", published) if published else e.get("published")
-    return {"title": title, "outlet": outlet, "site": site, "date": date}
+    words = title.replace('"', "").strip()
+    return {"title": title, "outlet": outlet, "site": site, "date": date,
+            "web_search": f'"{words}"' + (f" site:{site}" if site else f" {outlet}" if outlet else "")}
 
 
 # After a 429, how long every server process on this machine stops calling GDELT.
@@ -413,8 +419,17 @@ def _google_news_item(e: Any) -> dict[str, Any]:
 GDELT_COOLDOWN = 120.0
 
 
-def _strip_gdelt_operators(q: str) -> str:
-    return re.sub(r"\b(sourcecountry|sourcelang|domain|domainis|theme|tone|near\d*|repeat\d*):\S+", "", q).strip()
+def to_google(q: str) -> str:
+    """GDELT query -> Google News query: domain: becomes site:, GDELT-only operators go."""
+    q = re.sub(r"\bdomain(?:is)?:", "site:", q)
+    q = re.sub(r"-?\b(sourcecountry|sourcelang|theme|tone|toneabs|near\d*|repeat\d*):?(?:\"[^\"]*\"|[\w:<>=.-]+)(?=[\s)]|$)",
+               lambda m: "" if re.match(r"-?\w+[:<>]", m.group(0)) else m.group(0), q)
+    return re.sub(r"\s+", " ", re.sub(r"\(\s*(?:OR\s*)*\)", "", q)).strip()
+
+
+def to_gdelt(q: str) -> str:
+    """Google-style site: is GDELT's domain:. It takes no www. or path."""
+    return re.sub(r"\bsite:(?:https?://)?(?:www\.)?([\w.-]+)[^\s)]*", r"domain:\1", q)
 
 
 def _gdelt_date(s: str | None) -> str | None:

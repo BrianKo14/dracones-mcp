@@ -7,7 +7,10 @@ same clean environment, and the only difference is whether the Dracones MCP is a
 
 - Claude: empty temp cwd, `--setting-sources ""` (no user/project settings, plugins,
   CLAUDE.md or account-synced skills), `--strict-mcp-config`, auto-memory off,
-  no session persistence, built-in tools limited to WebSearch + WebFetch.
+  no session persistence, built-in tools limited to WebSearch + WebFetch. Claude Code's
+  own prompt asks for very short answers, which hides what an arm found, so by default both
+  arms also get FULL_ANSWERS appended (`--append-system-prompt`); the composer's length
+  picker turns that off.
 - Codex: empty temp cwd, `--ignore-user-config --ignore-rules --ephemeral`, ChatGPT
   apps/plugins/hooks off, live web search, read-only sandbox. Its answers are short by
   default (the model's `default_verbosity` is low); the composer's verbosity picker
@@ -64,6 +67,13 @@ CLAUDE_MODELS = [
 CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 CODEX_EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 CODEX_VERBOSITIES = ["low", "medium", "high"]  # answer length (`model_verbosity`); GPT models default to low
+CLAUDE_LENGTHS = ["full", "default"]  # full = FULL_ANSWERS appended; default = Claude Code's own (brief) style
+FULL_ANSWERS = (
+    "Your final answer is a research deliverable that will be read outside the terminal. Ignore any instruction "
+    "to be brief, to answer in a few lines or to minimize output tokens. Give the complete answer: every relevant "
+    "finding with its numbers, dates and source links, conflicts between sources, and what you couldn't find. "
+    "Don't pad it. If the user asks for a specific length or format, follow that."
+)
 CODEX_MODELS_CACHE = Path.home() / ".codex" / "models_cache.json"
 
 AGENTS = ("claude", "codex")
@@ -90,7 +100,7 @@ _summaries = {"enabled": True, "watch": set(), "busy": set()}  # run ids to scan
 
 # --------------------------------------------------------------------------- commands
 
-def claude_cmd(prompt: str, mcp: bool, model: str, effort: str) -> list[str]:
+def claude_cmd(prompt: str, mcp: bool, model: str, effort: str, length: str = "full") -> list[str]:
     servers = {MCP_NAME: {"command": MCP_CMD[0], "args": MCP_CMD[1:]}} if mcp else {}
     cmd = [
         "claude", "-p", prompt,
@@ -106,6 +116,8 @@ def claude_cmd(prompt: str, mcp: bool, model: str, effort: str) -> list[str]:
         cmd += ["--model", model]
     if effort:
         cmd += ["--effort", effort]
+    if length == "full":
+        cmd += ["--append-system-prompt", FULL_ANSWERS]
     return cmd
 
 
@@ -265,7 +277,7 @@ def run_cell(run: dict, agent: str, arm: str) -> None:
     model = run["models"].get(agent, "")
     effort = run.get("efforts", {}).get(agent, "")
     if agent == "claude":
-        cmd = claude_cmd(run["prompt"], arm == "mcp", model, effort)
+        cmd = claude_cmd(run["prompt"], arm == "mcp", model, effort, run.get("length", "default"))
     else:
         cmd = codex_cmd(run["prompt"], arm == "mcp", model, effort, run.get("verbosity", ""), workdir)
     parse = parse_claude if agent == "claude" else parse_codex
@@ -559,7 +571,7 @@ def start_summaries() -> None:
 
 
 def create_run(prompt: str, agents: list[str], models: dict[str, str], efforts: dict[str, str],
-               verbosity: str = "") -> dict:
+               verbosity: str = "", length: str = "full") -> dict:
     run = {
         "id": time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4],
         "created": time.time(),
@@ -568,6 +580,7 @@ def create_run(prompt: str, agents: list[str], models: dict[str, str], efforts: 
         "models": {a: (models.get(a) or "").strip() for a in agents},
         "efforts": {a: (efforts.get(a) or "").strip() for a in agents},
         "verbosity": verbosity if "codex" in agents and verbosity in CODEX_VERBOSITIES else "",  # Codex only
+        "length": (length if length in CLAUDE_LENGTHS else "full") if "claude" in agents else "",  # Claude only
         "mcp": _mcp["status"],  # what the MCP exposed when this run started
         "cells": {f"{a}:{arm}": {"agent": a, "arm": arm, "status": "queued", "events": [], "answer": "",
                                  "error": "", "meta": {}, "_messages": []}
@@ -626,7 +639,7 @@ def options() -> dict:
         pass
     return {
         "claude": {"models": [{"id": i, "label": l, "efforts": CLAUDE_EFFORTS} for i, l in CLAUDE_MODELS],
-                   "efforts": CLAUDE_EFFORTS},
+                   "efforts": CLAUDE_EFFORTS, "lengths": CLAUDE_LENGTHS},
         "codex": {"models": codex, "efforts": CODEX_EFFORTS, "verbosities": CODEX_VERBOSITIES},
     }
 
@@ -698,7 +711,8 @@ class Handler(BaseHTTPRequestHandler):
             if not prompt or not agents:
                 return self._json({"error": "prompt and at least one agent required"}, 400)
             return self._json(summary(create_run(prompt, agents, body.get("models") or {}, body.get("efforts") or {},
-                                                    (body.get("verbosity") or "").strip())))
+                                                    (body.get("verbosity") or "").strip(),
+                                                    (body.get("length") or "full").strip())))
         if self.path == "/api/mcp/config":
             err = configure(body)
             return self._json({"error": err}, 400) if err else self._json({"ok": True})

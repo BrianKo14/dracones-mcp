@@ -14,6 +14,13 @@ Most of these sites have no API. Each registry entry in `data/sources.yaml` can 
 
 Sitemap and listing fetches respect robots.txt. Bot walls raise BlockedError (reported
 per source, never bypassed).
+
+Time: every source has its own limit (`timeout:` in sources.yaml, DEFAULT_TIMEOUT_S
+otherwise) and all run in parallel, so one slow site can't hold up the rest. A route that
+runs out of time is reported and keeps loading in the background, so its answer is in the
+cache for the next call.
+
+Age: results are ranked by match x recency (core/recency.py), and old ones carry `stale`.
 """
 
 from __future__ import annotations
@@ -22,6 +29,7 @@ import asyncio
 import html
 import math
 import re
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 from urllib.parse import urljoin, urlparse
@@ -30,7 +38,9 @@ from urllib.robotparser import RobotFileParser
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 
-from dracones_mcp.core import http
+from dracones_mcp.core import coverage, http, recency
+from dracones_mcp.core.page_parts import find_date
+from dracones_mcp.core.provenance import session_key
 
 TAGS = {"aisafety"}
 RO = {"readOnlyHint": True, "openWorldHint": True}
@@ -40,6 +50,8 @@ METHODS = {"wordpress", "substack", "sitemap", "listing", "rss", "none"}
 # least this share of the weighted query, so pages matching only a common word drop out.
 MIN_SCORE = 0.5
 ROBOTS_AGENT = "dracones-mcp"
+DEFAULT_TIMEOUT_S = 10.0
+MAX_TIMEOUT_S = 15.0  # no source may hold up the answer longer than this
 
 _STOP = {
     "the", "a", "an", "of", "on", "in", "and", "or", "to", "for", "about", "with", "by", "is",
@@ -160,7 +172,8 @@ def rewrite_host(url: str, host_rewrite: dict[str, str] | None) -> str:
 
 
 def extract_links(page_html: str, base_url: str) -> list[dict[str, str]]:
-    """(text, url) for every content link on an index page, nav/footer dropped."""
+    """{text, url, date} for every content link on an index page, nav/footer dropped. The date
+    is the one printed next to the link, if there is one."""
     from selectolax.lexbor import LexborHTMLParser
 
     tree = LexborHTMLParser(page_html)
@@ -179,11 +192,29 @@ def extract_links(page_html: str, base_url: str) -> list[dict[str, str]]:
         text = " ".join(a.text(separator=" ", strip=True).split())
         if len(text) < 3:
             continue
-        if len(tokens(text)) <= 2 and slug_text(url):  # "Source", "Download this data", "PDF"
+        if (len(tokens(text)) <= 2 or text.lower().startswith("download")) and slug_text(url):  # "Source", "Download this data", "PDF"
             text = f"{slug_text(url)} ({text})"
         seen.add(url)
-        out.append({"text": text[:200], "url": url})
+        out.append({"text": text[:200], "url": url, "date": _date_beside(a) or ""})
     return out
+
+
+def _date_beside(a: Any) -> str | None:
+    """The date of the list entry a link belongs to: looks outward until the block holds
+    links to other pages, whose dates wouldn't be this link's."""
+    href = a.attributes.get("href")
+    node = a
+    for _ in range(4):
+        if any(o.attributes.get("href") != href for o in node.css("a[href]")):
+            return None
+        if (t := node.css_first("time[datetime]")) and (d := find_date(t.attributes.get("datetime") or "")):
+            return d
+        if d := find_date(node.text(separator=" ")[:600]):
+            return d
+        node = node.parent
+        if node is None or node.tag in ("body", "main", "html"):
+            return None
+    return None
 
 
 def _haystack(it: dict[str, Any]) -> str:
@@ -243,7 +274,9 @@ async def search_wordpress(cfg: dict[str, Any], query: str, qtok: list[str], lim
         title = html.unescape(d.get("title") or "")
         if title.strip().lower() in _GENERIC_TITLES:  # Pew's report sub-pages
             title = f"{slug_text(url)} ({title})"
-        items.append({"title": title, "url": url, "date": date_from_url(url), "type": d.get("subtype")})
+        items.append({"title": title, "url": url, "date": date_from_url(url), "type": d.get("subtype"),
+                      "_self": ((d.get("_links") or {}).get("self") or [{}])[0].get("href") or ""})
+    await _add_wordpress_dates(items, _domain(base))
     # WordPress already matched the query (in the body too). Pew's ranking is noise, so
     # 'strict' sites keep only title/slug matches.
     ranked = rank(items, qtok, keep_unmatched=not cfg.get("strict"), base=0.0 if cfg.get("strict") else 0.2)
@@ -252,6 +285,27 @@ async def search_wordpress(cfg: dict[str, Any], query: str, qtok: list[str], lim
             it["score"] = round(it["score"] * 0.6, 3)
     ranked.sort(key=lambda x: (x["score"], x.get("date") or ""), reverse=True)
     return ranked
+
+
+async def _add_wordpress_dates(items: list[dict[str, Any]], domain: str) -> None:
+    """The search endpoint gives no dates. Ask each collection for the ids it returned."""
+    by_coll: dict[str, dict[str, dict[str, Any]]] = {}
+    for it in items:
+        m = re.fullmatch(r"(https?://.+/wp-json/wp/v2/[\w-]+)/(\d+)", it.pop("_self", ""))
+        if m and not it["date"]:
+            by_coll.setdefault(m[1], {})[m[2]] = it
+
+    async def one(coll: str, rows: dict[str, dict[str, Any]]) -> None:
+        try:
+            data = await http.get_json(coll, params={"include": ",".join(rows), "_fields": "id,date", "per_page": 50},
+                                       cache_ttl=86400, service=f"{domain} WordPress dates", retries=0, timeout=6)
+        except ToolError:
+            return  # dates are a bonus
+        for d in data if isinstance(data, list) else []:
+            if (it := rows.get(str(d.get("id")))) and d.get("date"):
+                it["date"] = d["date"][:10]
+
+    await asyncio.gather(*[one(c, r) for c, r in by_coll.items()])
 
 
 async def search_substack(cfg: dict[str, Any], query: str, qtok: list[str], limit: int) -> list[dict[str, Any]]:
@@ -276,7 +330,10 @@ async def _sitemap_pages(cfg: dict[str, Any]) -> list[dict[str, str]]:
     pages, children = parse_sitemap(xml)
     flt = cfg.get("filter")
     if flt:
-        children = [c for c in children if flt in c]
+        kept = [c for c in children if flt in c]
+        if children and not kept:  # the site renamed its sitemaps: say so instead of finding nothing
+            raise http.UpstreamError(f"no sitemap named {flt!r} in {url} any more; update sources.yaml")
+        children = kept
     children = children[: cfg.get("max_children", 8)]
     if children:
         subs = await asyncio.gather(*[_polite_get(c, 86400, f"{_domain(c)} sitemap") for c in children],
@@ -286,6 +343,13 @@ async def _sitemap_pages(cfg: dict[str, Any]) -> list[dict[str, str]]:
                 pages.extend(parse_sitemap(s)[0])
     for p in pages:
         p["url"] = rewrite_host(p["url"], cfg.get("host_rewrite"))
+    # Some sites stamp every page with the day the sitemap was rebuilt. That's not a date.
+    days = Counter(p["lastmod"] for p in pages if p["lastmod"])
+    if days and len(pages) >= 5:
+        day, n = days.most_common(1)[0]
+        if n > 0.4 * len(pages):
+            for p in pages:
+                p["lastmod"] = "" if p["lastmod"] == day else p["lastmod"]
     if cfg.get("path"):  # keep only pages under this path, e.g. "/data/polling"
         pages = [p for p in pages if cfg["path"] in urlparse(p["url"]).path]
     return pages
@@ -294,9 +358,14 @@ async def _sitemap_pages(cfg: dict[str, Any]) -> list[dict[str, str]]:
 async def search_sitemap(cfg: dict[str, Any], query: str, qtok: list[str], limit: int) -> list[dict[str, Any]]:
     pages = await _sitemap_pages(cfg)
     slugs = [slug_text(p["url"]) for p in pages]
-    items = [{"title": s, "url": p["url"], "date": p["lastmod"] or date_from_url(p["url"]),
-              "type": "pdf" if p["url"].lower().endswith(".pdf") else "page"}
-             for p, s in zip(pages, slugs) if s]  # no slug = the home page: nothing to match on
+    items = []
+    for p, s in zip(pages, slugs):
+        if not s:  # the home page: nothing to match on
+            continue
+        real = date_from_url(p["url"]) or find_date(s)
+        items.append({"title": s, "url": p["url"], "date": real or p["lastmod"] or None,
+                      "type": "pdf" if p["url"].lower().endswith(".pdf") else "page",
+                      **({"date_is": "last modified"} if p["lastmod"] and not real else {})})
     return rank(items, qtok, keep_unmatched=False, min_score=MIN_SCORE)
 
 
@@ -304,7 +373,7 @@ async def search_listing(cfg: dict[str, Any], query: str, qtok: list[str], limit
     url = cfg["url"]
     page = await _polite_get(url, 21600, f"{_domain(url)} listing")
     links = extract_links(page, url)
-    items = [{"title": l["text"], "url": l["url"], "date": date_from_url(l["url"]),
+    items = [{"title": l["text"], "url": l["url"], "date": date_from_url(l["url"]) or l["date"] or None,
               "type": "pdf" if l["url"].lower().split("?")[0].endswith(".pdf") else "link"} for l in links]
     return rank(items, qtok, keep_unmatched=False, min_score=MIN_SCORE)
 
@@ -355,6 +424,28 @@ def search_specs(entry: dict[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
+# Routes that ran out of time. Kept referenced so they finish and fill the cache.
+_background: set[asyncio.Task[Any]] = set()
+
+
+def time_limit(entry: dict[str, Any]) -> float:
+    return min(float(entry.get("timeout") or DEFAULT_TIMEOUT_S), MAX_TIMEOUT_S)
+
+
+async def _within(limit: float, tasks: list[asyncio.Task[Any]]) -> list[Any]:
+    """Each task's result, its exception, or None if it's still running after `limit` seconds."""
+    await asyncio.wait(tasks, timeout=limit)
+    out: list[Any] = []
+    for t in tasks:
+        if not t.done():
+            _background.add(t)
+            t.add_done_callback(lambda f: (_background.discard(f), f.cancelled() or f.exception()))
+            out.append(None)
+        else:
+            out.append(t.exception() or t.result())
+    return out
+
+
 def web_search_domains(entry: dict[str, Any]) -> list[str]:
     doms = [_domain(entry["url"])]
     for s in search_specs(entry):
@@ -373,11 +464,15 @@ async def _search_one(entry: dict[str, Any], query: str, qtok: list[str], limit:
     if not specs:
         status["note"] = "no search route for this site; use the web-search hints"
         return [], status
-    results = await asyncio.gather(*[ADAPTERS[s["method"]](s, query, qtok, limit) for s in specs],
-                                   return_exceptions=True)
+    allowed = time_limit(entry)
+    results = await _within(allowed, [asyncio.ensure_future(ADAPTERS[s["method"]](s, query, qtok, limit))
+                                      for s in specs])
     items: dict[str, dict[str, Any]] = {}
     errors = []
     for spec, res in zip(specs, results):
+        if res is None:
+            status["timed_out"] = f"{spec['method']} not finished after {allowed:g} s; still loading in the background"
+            continue
         if isinstance(res, BaseException):
             errors.append(f"{spec['method']}: {str(res)[:240]}")
             continue
@@ -392,7 +487,13 @@ async def _search_one(entry: dict[str, Any], query: str, qtok: list[str], limit:
                 items[key] = it
     rows = list(items.values())
     if since:
-        rows = [r for r in rows if not r.get("date") or r["date"] >= since]
+        rows = [r for r in rows if not r.get("date") or r["date"] >= since[: len(r["date"])]]
+    for r in rows:
+        r["_match"] = r["score"]
+        by_age = recency.weight_modified if r.get("date_is") else recency.weight
+        r["score"] = round(r["score"] * by_age(r.get("date")), 3)
+        if old := recency.age_text(r.get("date")):
+            r["stale"] = old
     rows.sort(key=lambda x: (x["score"], x.get("date") or ""), reverse=True)
     rows = rows[:limit]
     status["count"] = len(rows)
@@ -406,7 +507,7 @@ def _interleave(groups: list[list[dict[str, Any]]], limit: int) -> list[dict[str
     take each source's best first, then fill by score."""
     key = lambda x: (x["score"], x.get("date") or "")
     groups = [g for g in groups if g]
-    head = sorted((g[0] for g in groups if g[0]["score"] >= MIN_SCORE), key=key, reverse=True)
+    head = sorted((g[0] for g in groups if g[0].get("_match", g[0]["score"]) >= MIN_SCORE), key=key, reverse=True)
     picked = {id(x) for x in head}
     rest = sorted((it for g in groups for it in g if id(it) not in picked), key=key, reverse=True)
     return (head + rest)[:limit]
@@ -428,13 +529,15 @@ def register(mcp: FastMCP) -> None:
         since: Annotated[str | None, "YYYY-MM-DD. Drop dated results older than this (undated ones are kept)"] = None,
         limit: Annotated[int, "Max results overall (and per source)"] = 20,
     ) -> dict[str, Any]:
-        """Search inside AI-safety orgs and pollsters that have no search API of their own:
-        AI Policy Institute, Pew, Gallup, YouGov, Ipsos, AP-NORC, Epoch AI polling, Future of
-        Life Institute (incl. open letters and the AI Safety Index), Center for AI Safety,
-        ControlAI, PauseAI (polls list, quotes), Rethink Priorities, AI Impacts, GovAI, Stanford
-        AI Index. Returns page/PDF links ranked by match. Read them with fetch_page (use
-        find=... for long PDF toplines). For LessWrong / EA Forum use forum_search.
-        Coverage is limited to these sites: follow `search_elsewhere` when results are thin."""
+        """Search inside about 30 known AI-safety orgs and pollsters. Pollsters: Pew, Gallup, YouGov,
+        AP-NORC, Ipsos (incl. ABC/Post and Reuters), Quinnipiac, Marist, Morning Consult, Echelon,
+        Navigator, Emerson, Siena, Marquette, Harris, KFF, Data for Progress, AI Policy Institute,
+        Searchlight and Epoch. Orgs: FLI (open letters, AI Safety Index), CAIS, ControlAI, PauseAI,
+        Rethink Priorities, AI Impacts, GovAI, Stanford AI Index.
+        THIS IS NOT A WEB SEARCH: it can't see other sites, so also run your own web search (see
+        `run_these_too`). Answers within 15 s; slow sites are listed under `unfinished`. Newer
+        results rank higher and old ones are marked `stale`. Read hits with fetch_page. For
+        LessWrong / EA Forum use forum_search."""
         qtok = tokens(query)
         if not qtok:
             raise ToolError("Give a few keywords.")
@@ -459,31 +562,46 @@ def register(mcp: FastMCP) -> None:
         outs = await asyncio.gather(*[_search_one(e, query, qtok, limit, since) for e in pool])
         per_source = {e["id"]: st for e, (_, st) in zip(pool, outs)}
         results = _interleave([rows for rows, _ in outs], limit)
+        for r in results:
+            r.pop("_match", None)
+        with_hits = [i for i, st in per_source.items() if st.get("count")]
+        unfinished = [i for i, st in per_source.items() if "timed_out" in st]
+        failed = {i: st["errors"] for i, st in per_source.items() if st.get("errors")}
+        no_route = [i for i, st in per_source.items() if not st.get("methods")]
 
-        doms = [d for e in pool for d in web_search_domains(e)]
-        site_q = [f"site:{d} {query}" for d in doms[:6]]
-        thin = len(results) < max(3, math.ceil(limit / 4))
-        hints = {
-            "web_search": site_q,
-            "news": f"news_search(source='googlenews', query='{query} site:{doms[0]}')" if doms else None,
-            "forums": f"forum_search(query='{query}', site='both')  # LessWrong + EA Forum write-ups",
-            "beyond_registry": (
-                "This registry only covers known AI-safety orgs and pollsters. Also try your own web search "
-                "(e.g. Morning Consult, Quinnipiac, Marist, Navigator, Data for Progress, Echelon, "
-                "Reuters/Ipsos, NBC, Axios/Harris, and UK/EU pollsters) and say where you looked."
-            ),
-        }
+        doms = [d for e in pool for d in web_search_domains(e)[:1]]
+        missed = [_domain(e["url"]) for e in pool if e["id"] in {*unfinished, *failed, *no_route}]
         out: dict[str, Any] = {
+            "scope_warning": (
+                f"Searched only {len(pool)} known site{'s' if len(pool) != 1 else ''}, mostly by page title. "
+                "This is not the web: other pollsters, news polls, universities and anything published elsewhere are "
+                "missing. Don't answer from this alone: run the searches in run_these_too as well."),
             "query": query,
             "count": len(results),
             "results": results,
-            "per_source": per_source,
-            "search_elsewhere": hints,
-            "tip": "Read hits with fetch_page(url); for PDFs add find='<keyword>' to jump to the right page. "
-                   "Sitemap 'date' is the page's last-modified date, not always its publication date.",
+            "run_these_too": {
+                "your_web_search": [query, f"{query} poll {recency.today().year}", f"{query} crosstabs OR toplines filetype:pdf",
+                                    *[f"site:{d} {query}" for d in (missed or doms)[:4]]],
+                "news": f"news_search(query='{query}')",
+                "forums": f"forum_search(query='{query}', site='both')",
+            },
+            "sources_with_hits": with_hits,
+            "sources_without_hits": [i for i, st in per_source.items() if st.get("count") == 0
+                                     and i not in unfinished and i not in failed],
         }
-        if thin:
-            out["note"] = "Few results. Rephrase (the sites use their own words) and use search_elsewhere."
+        if unfinished:
+            out["unfinished"] = {i: per_source[i]["timed_out"] for i in unfinished}
+            out["unfinished_tip"] = f"Results are partial. Call again in ~20 s with sources={unfinished} to get the rest."
+        if failed:
+            out["failed"] = failed
+        if no_route:
+            out["not_searchable"] = no_route
+        if len(results) < max(3, math.ceil(limit / 4)):
+            out["note"] = "Few results. Rephrase (the sites use their own words) and use run_these_too."
+        if any("date_is" in r for r in results):
+            out["date_note"] = ("date_is 'last modified' isn't the publication date: the page can be years older. "
+                                "fetch_page gives the real one as `published`.")
         if unknown:
             out["unknown_or_unsearchable_ids"] = sorted(unknown)
+        out.update(coverage.reminder(session_key()))
         return out

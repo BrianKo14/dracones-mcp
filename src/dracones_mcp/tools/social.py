@@ -9,9 +9,11 @@ browses the endpoint catalog when called without an endpoint, and a few high-val
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import statistics
+import time
 from datetime import datetime, timezone
 from functools import lru_cache
 from importlib import resources
@@ -61,7 +63,8 @@ def slim(obj: Any, depth: int = 0, max_depth: int = 6) -> Any:
             if k in NOISY_KEYS or _NOISE_RE.search(k):
                 continue
             sv = slim(v, depth + 1, max_depth)
-            if sv in (None, "", [], {}, False):
+            # Empty means empty: 0 is data ("0 likes"), and 0 == False in Python.
+            if sv is None or sv is False or sv in ("", [], {}):
                 continue
             out[k] = sv
         return out
@@ -115,9 +118,20 @@ def _first(obj: dict[str, Any], *paths: str) -> Any:
 def _iso(v: Any) -> str | None:
     if v is None:
         return None
+    if isinstance(v, str) and re.fullmatch(r"\d{10}(\d{3})?", v.strip()):
+        v = int(v)
     if isinstance(v, (int, float)) and v > 1e9:
+        v = v / 1000 if v > 1e11 else v  # milliseconds
         return datetime.fromtimestamp(v, tz=timezone.utc).strftime("%Y-%m-%d %H:%M")
-    return str(v)[:16].replace("T", " ")
+    try:  # X: "Wed Oct 10 20:19:24 +0000 2018"
+        return datetime.strptime(str(v), "%a %b %d %H:%M:%S %z %Y").astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M")
+    except ValueError:
+        return str(v)[:16].replace("T", " ")
+
+
+def _num(v: Any) -> Any:
+    """Counts sometimes arrive as text ("1234")."""
+    return int(v) if isinstance(v, str) and v.isdigit() else v
 
 
 def normalize_comment(c: dict[str, Any]) -> dict[str, Any]:
@@ -145,7 +159,7 @@ async def _snapshot(platform: str, handle: str) -> dict[str, Any]:
         u, s = p.get("user") or {}, p.get("stats") or {}
         prof = {"name": u.get("nickname"), "handle": u.get("uniqueId"), "bio": u.get("signature"),
                 "verified": u.get("verified"), "followers": s.get("followerCount"),
-                "total_likes": s.get("heartCount") or s.get("heart"), "posts": s.get("videoCount"),
+                "total_likes": _first(s, "heartCount", "heart"), "posts": s.get("videoCount"),
                 "bio_link": (u.get("bioLink") or {}).get("link"),
                 "url": f"https://www.tiktok.com/@{u.get('uniqueId') or h}"}
         v = await sc_get("/v3/tiktok/profile/videos", {"handle": h, "trim": "true"})
@@ -166,7 +180,7 @@ async def _snapshot(platform: str, handle: str) -> dict[str, Any]:
         v = await sc_get("/v2/instagram/user/posts", {"handle": h, "trim": "true"})
         for it in (v.get("items") or [])[:20]:
             posts.append({"date": _iso(it.get("taken_at")), "text": ((it.get("caption") or {}).get("text") or "")[:200],
-                          "views": it.get("play_count") or it.get("ig_play_count"), "likes": it.get("like_count"),
+                          "views": _first(it, "play_count", "ig_play_count"), "likes": it.get("like_count"),
                           "comments": it.get("comment_count"),
                           "url": f"https://www.instagram.com/p/{it.get('code')}/" if it.get("code") else None})
     elif platform == "youtube":
@@ -188,8 +202,8 @@ async def _snapshot(platform: str, handle: str) -> dict[str, Any]:
         v = await sc_get("/v1/twitter/user-tweets", {"handle": h, "trim": "true"})
         for it in (v.get("tweets") or [])[:20]:
             l2 = it.get("legacy") or {}
-            posts.append({"date": l2.get("created_at"), "text": (l2.get("full_text") or "")[:200],
-                          "views": _dig(it, "views.count"), "likes": l2.get("favorite_count"),
+            posts.append({"date": _iso(l2.get("created_at")), "text": (l2.get("full_text") or "")[:200],
+                          "views": _num(_dig(it, "views.count")), "likes": l2.get("favorite_count"),
                           "comments": l2.get("reply_count"), "shares": l2.get("retweet_count"),
                           "url": f"https://x.com/{h}/status/{l2.get('id_str') or it.get('rest_id')}"})
     else:
@@ -198,7 +212,7 @@ async def _snapshot(platform: str, handle: str) -> dict[str, Any]:
     followers = prof.get("followers")
     likes = [p_["likes"] for p_ in posts if isinstance(p_.get("likes"), (int, float))]
     comments = [p_["comments"] for p_ in posts if isinstance(p_.get("comments"), (int, float))]
-    views = [float(p_["views"]) for p_ in posts if str(p_.get("views") or "").isdigit() or isinstance(p_.get("views"), (int, float))]
+    views = [p_["views"] for p_ in posts if isinstance(p_.get("views"), (int, float))]
     # per-post engagement (likes + comments) for posts that report likes
     med_eng = _median([p_["likes"] + (p_.get("comments") or 0) for p_ in posts
                        if isinstance(p_.get("likes"), (int, float))])
@@ -226,7 +240,37 @@ Rules:
 End with a one-paragraph summary."""
 
 
+X_TTL = 6 * 3600  # a repeated question the same day gets the same answer, at once and free
+X_TTL_PAST = 7 * 86400  # the window is closed: the posts won't change much
+
+
+def _x_body(args: dict[str, Any]) -> dict[str, Any]:
+    """The request to xAI. Normalized, so the same question in other clothes hits the cache."""
+    tool: dict[str, Any] = {"type": "x_search"}
+    for k in ("from_date", "to_date"):
+        if args.get(k):
+            tool[k] = args[k]
+    handles = lambda k: sorted({h.strip().lstrip("@").lower() for h in args.get(k) or [] if h.strip()})[:20]  # noqa: E731
+    if handles("only_handles"):
+        tool["allowed_x_handles"] = handles("only_handles")
+    elif handles("exclude_handles"):
+        tool["excluded_x_handles"] = handles("exclude_handles")
+    for k in ("enable_image_understanding", "enable_video_understanding"):
+        if args.get(k):
+            tool[k] = True
+    return {"model": get_settings().xai_model, "instructions": X_INSTRUCTIONS,
+            "input": [{"role": "user", "content": re.sub(r"\s+", " ", str(args.get("request") or "")).strip()}],
+            "tools": [tool]}
+
+
+def _x_key(body: dict[str, Any]) -> str:
+    body = {**body, "input": body["input"][0]["content"].lower().rstrip(".?! ")}
+    return "xsearch1:" + hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
+
+
 def _x_cost(args: dict[str, Any]) -> float:
+    if not args.get("fresh") and http.cache.get(_x_key(_x_body(args))) is not None:
+        return 0.0
     # tokens (~$0.02-0.05) + $5 per 1k posts fetched (~10-30 posts typical)
     return 0.12 if args.get("enable_video_understanding") else 0.08
 
@@ -248,37 +292,41 @@ def register(mcp: FastMCP) -> None:
         exclude_handles: Annotated[list[str] | None, "Ignore these handles (max 20)"] = None,
         enable_image_understanding: bool = False,
         enable_video_understanding: bool = False,
+        fresh: Annotated[bool, "Search again even if this question was answered in the last hours"] = False,
     ) -> dict[str, Any]:
         """Search X/Twitter with xAI's Grok (keyword, semantic, user and thread search).
         Returns Grok's findings plus the post URLs it cited. The findings are
         model-written, so check key posts with social_fetch('/v1/twitter/tweet', ...)
-        before quoting numbers. Paid: about $0.05–0.15 per call."""
+        before quoting numbers. Slow (1-3 minutes): ask for everything you need in one request
+        rather than several. Repeating a question within 6 hours is instant and free (`cached`).
+        Paid: about $0.05–0.15 per call."""
         s = get_settings()
         if not s.xai_api_key:
             raise http.MissingKeyError("XAI_API_KEY", "xAI (Grok x_search)", "Get one at https://console.x.ai.")
-        tool: dict[str, Any] = {"type": "x_search"}
-        if from_date:
-            tool["from_date"] = from_date
-        if to_date:
-            tool["to_date"] = to_date
-        if only_handles:
-            tool["allowed_x_handles"] = [h.lstrip("@") for h in only_handles][:20]
-        elif exclude_handles:
-            tool["excluded_x_handles"] = [h.lstrip("@") for h in exclude_handles][:20]
-        if enable_image_understanding:
-            tool["enable_image_understanding"] = True
-        if enable_video_understanding:
-            tool["enable_video_understanding"] = True
-        body = {
-            "model": s.xai_model,
-            "instructions": X_INSTRUCTIONS,
-            "input": [{"role": "user", "content": request}],
-            "tools": [tool],
-        }
-        data = await http.request(
-            "POST", "https://api.x.ai/v1/responses", json_body=body,
-            headers={"Authorization": f"Bearer {s.xai_api_key}"}, service="xAI", timeout=180, retries=1,
-        )
+        body = _x_body({
+            "request": request, "from_date": from_date, "to_date": to_date, "only_handles": only_handles,
+            "exclude_handles": exclude_handles, "enable_image_understanding": enable_image_understanding,
+            "enable_video_understanding": enable_video_understanding})
+        key = _x_key(body)
+        hit = None if fresh else http.cache.get(key)
+        if hit is not None:
+            mins = round((time.time() - hit["at"]) / 60)
+            return {**hit["result"], "cached": f"{mins} min old answer to the same question; fresh=true searches again"}
+
+        async def ask() -> dict[str, Any]:
+            data = await http.request(
+                "POST", "https://api.x.ai/v1/responses", json_body=body, service="xAI", timeout=240, retries=1,
+                headers={"Authorization": f"Bearer {s.xai_api_key}"}, retry_timeouts=False,
+            )
+            result = _x_result(data)
+            if result["findings_model_generated"]:  # an empty answer isn't worth remembering
+                past = to_date and to_date <= time.strftime("%Y-%m-%d", time.gmtime())
+                http.cache.set(key, {"at": time.time(), "result": result}, X_TTL_PAST if past else X_TTL)
+            return result
+
+        return await http.single_flight(key, ask)
+
+    def _x_result(data: dict[str, Any]) -> dict[str, Any]:
         text_parts, citations = [], []
         for item in data.get("output") or []:
             content = item.get("content")
@@ -300,7 +348,7 @@ def register(mcp: FastMCP) -> None:
             "cited_posts": citations[:100],
             "usage": {k: usage.get(k) for k in ("input_tokens", "output_tokens", "server_side_tool_usage_details")
                       if usage.get(k) is not None},
-            "model": data.get("model", s.xai_model),
+            "model": data.get("model", get_settings().xai_model),
         }
 
     def _catalog(platform: str | None, search: str | None) -> dict[str, Any]:

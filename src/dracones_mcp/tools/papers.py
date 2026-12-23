@@ -17,7 +17,8 @@ from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 
 from dracones_mcp.config import get_settings
-from dracones_mcp.core import http
+from dracones_mcp.core import coverage, http
+from dracones_mcp.core.provenance import session_key
 
 TAGS = {"research"}
 RO = {"readOnlyHint": True, "openWorldHint": True}
@@ -171,6 +172,38 @@ async def s2_search(query: str, *, limit: int = 10, from_year: int | None = None
     return out
 
 
+SHORT_ABSTRACT = 300
+
+
+def _cut(text: str | None, n: int) -> str | None:
+    if not text or len(text) <= n:
+        return text or None
+    return text[:n].rsplit(" ", 1)[0].rstrip(",;:") + "…"
+
+
+def search_row(w: dict[str, Any], abstracts: str) -> dict[str, Any]:
+    """A search hit with what's needed to pick it. The rest is one paper() call away."""
+    names = [a for a in w.get("authors") or [] if a]
+    doi, url = w.get("doi"), w.get("url")
+    row = {
+        "id": w.get("id"), "title": w.get("title"), "year": w.get("year"),
+        "authors": ", ".join(names[:3]) + (" et al." if len(names) > 3 else ""),
+        "venue": w.get("venue"), "cited_by": w.get("cited_by"), "doi": doi,
+        "url": None if doi else url, "oa_pdf": w.get("oa_pdf"),
+        "type": w.get("type") if w.get("type") not in (None, "article") else None,
+        "tldr": w.get("tldr"),
+        "abstract": {"none": None, "short": None if w.get("tldr") else _cut(w.get("abstract"), SHORT_ABSTRACT),
+                     "full": w.get("abstract")}[abstracts],
+    }
+    return {k: v for k, v in row.items() if v not in (None, "")}
+
+
+def _same_paper_key(w: dict[str, Any]) -> str:
+    if w.get("doi"):
+        return w["doi"].lower().removeprefix("https://doi.org/")
+    return re.sub(r"\W+", " ", (w.get("title") or "").lower()).strip()
+
+
 def register(mcp: FastMCP) -> None:
     @mcp.tool(tags=TAGS, annotations=RO)
     async def papers_search(
@@ -183,11 +216,16 @@ def register(mcp: FastMCP) -> None:
         open_access_only: bool = False,
         sort: Literal["relevance", "citations", "recent"] = "relevance",
         limit: int = 10,
+        abstracts: Annotated[
+            Literal["short", "full", "none"],
+            "short = the first ~300 characters (enough to choose). To read an abstract, call paper(<doi>) on that one",
+        ] = "short",
     ) -> dict[str, Any]:
         """Search scholarly papers in every field (social science, psychology,
         communication, public health, marketing, CS). Returns title, authors, year,
-        venue, citation count, DOI, open-access PDF and abstract. For methods
-        critique, read the paper itself (fetch_page on oa_pdf), not just the abstract."""
+        venue, citation count, DOI, open-access PDF and the start of the abstract. Then call
+        paper(<doi>) on the relevant ones for the full abstract: don't describe a study from the
+        shortened one. For methods critique, read the paper itself (fetch_page on oa_pdf)."""
         tasks = []
         if source in ("openalex", "both"):
             tasks.append(openalex_search(query, limit=limit, from_year=from_year, to_year=to_year,
@@ -198,10 +236,26 @@ def register(mcp: FastMCP) -> None:
         results = await asyncio.gather(*tasks, return_exceptions=True)
         out: dict[str, Any] = {}
         names = [n for n in ("openalex", "semanticscholar") if source in (n, "both")]
-        for name, r in zip(names, results, strict=True):
-            out[name] = {"error": str(r)} if isinstance(r, Exception) else r
         if all(isinstance(r, Exception) for r in results):
             raise ToolError("; ".join(str(r) for r in results))
+        seen: dict[str, dict[str, Any]] = {}
+        for name, r in zip(names, results, strict=True):
+            if isinstance(r, Exception):
+                out[name] = {"error": str(r)}
+                continue
+            rows = []
+            for w in r:
+                key = _same_paper_key(w)
+                if key in seen:  # the other index had it: keep one, with this one's TLDR
+                    if w.get("tldr"):
+                        seen[key].setdefault("tldr", w["tldr"])
+                    continue
+                seen[key] = search_row(w, abstracts)
+                rows.append(seen[key])
+            out[name] = rows
+        if abstracts == "short":
+            out["tip"] = "Abstracts are cut. Call paper(<doi>) for the full one of each paper you'll use."
+        out.update(coverage.reminder(session_key()))
         return out
 
     @mcp.tool(tags=TAGS, annotations=RO)

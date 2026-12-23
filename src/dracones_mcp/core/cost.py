@@ -7,14 +7,19 @@ asks the human (via core.human) when:
   * the call would push the session's estimated spend past
     DRACONES_SESSION_BUDGET_USD.
 
+A call's estimate is reserved before it runs and turned into spend (or released) when it
+ends, so calls running in parallel see each other's cost. Only one prompt is open at a
+time: the calls waiting behind it check again afterwards, because the answer may cover them.
+
 Estimates are rough and list-price based. They exist to stop runaway loops,
 not to do accounting.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from typing import Any, Callable, Literal
 
@@ -64,14 +69,36 @@ def estimate(tool_name: str, args: dict[str, Any]) -> float:
 @dataclass
 class SpendState:
     spent: float = 0.0
+    reserved: float = 0.0  # estimates of the paid calls running right now
     extra_budget: float = 0.0
     approved_session: set[str] = field(default_factory=set)
-    approved_once: set[str] = field(default_factory=set)
+    approved_once: Counter[str] = field(default_factory=Counter)  # two approvals allow two calls
     log: list[dict[str, Any]] = field(default_factory=list)
+    prompting: asyncio.Lock = field(default_factory=asyncio.Lock)
 
     @property
     def budget(self) -> float:
         return get_settings().session_budget_usd + self.extra_budget
+
+    @property
+    def committed(self) -> float:
+        return self.spent + self.reserved
+
+    def objections(self, tool: str, est: float) -> tuple[bool, bool]:
+        """(over the per-call threshold, over the session budget)"""
+        return (est > get_settings().cost_confirm_usd and tool not in self.approved_session,
+                self.committed + est > self.budget)
+
+    def try_reserve(self, tool: str, est: float) -> bool:
+        """Reserve the call's cost if it may run now. No await in here: checking and
+        reserving must be one step, or parallel calls all pass the same check."""
+        once = self.approved_once[tool] > 0
+        if any(self.objections(tool, est)) and not once:
+            return False
+        if once:
+            self.approved_once[tool] -= 1
+        self.reserved += est
+        return True
 
 
 _STATE: dict[str, SpendState] = defaultdict(SpendState)
@@ -99,55 +126,61 @@ class CostGuardMiddleware(Middleware):
 
         ctx = context.fastmcp_context
         st = state_for(session_key(ctx))
+        if not st.try_reserve(name, est):
+            async with st.prompting:
+                if not st.try_reserve(name, est):  # the previous answer may have covered this call
+                    blocked = await self._ask(ctx, st, name, args, est)
+                    if blocked is not None:
+                        return blocked
+                    st.reserved += est
+        try:
+            result = await call_next(context)
+            if not getattr(result, "is_error", False) and not isinstance(result, InputRequiredToolResult):
+                st.spent += est
+                st.log.append({"tool": name, "usd_est": round(est, 4)})
+            return result
+        finally:
+            st.reserved = max(0.0, st.reserved - est)
+
+    async def _ask(self, ctx: Any, st: SpendState, name: str, args: dict[str, Any], est: float) -> ToolResult | None:
+        """Ask the human. None = approved; otherwise the result to return instead of running."""
         settings = get_settings()
-        over_threshold = est > settings.cost_confirm_usd and name not in st.approved_session
-        over_budget = st.spent + est > st.budget
-        preapproved_once = name in st.approved_once
-
-        if (over_threshold or over_budget) and not preapproved_once:
-            reason = []
-            if over_threshold:
-                reason.append(f"estimated {_usd(est)} > {_usd(settings.cost_confirm_usd)} per-call threshold")
-            if over_budget:
-                reason.append(f"session spend would reach {_usd(st.spent + est)} of {_usd(st.budget)} budget")
-            message = (
-                f"Paid call: `{name}` with {_short_args(args)}.\n"
-                f"Estimated cost {_usd(est)} ({'; '.join(reason)}). Approve?"
-            )
-            ans = await ask_human(
-                ctx,
-                key="dracones_spend_approval",
-                message=message,
-                response_model=SpendDecision,
-                fallback_resume=(
-                    f"Ask the user whether to spend ~{_usd(est)} on `{name}`. If they approve, call "
-                    f"`services` with action='approve', tool='{name}', scope='once' or 'session', "
-                    f"user_confirmed=true (and extra_budget_usd if the session budget is exhausted), "
-                    f"then call `{name}` again with the same arguments."
-                ),
-            )
-            if isinstance(ans, Pending):
-                if isinstance(ans.result, mcp_types.InputRequiredResult):
-                    return InputRequiredToolResult(ans.result)
-                return _guard_result(ans.result)
-            decision = (ans.content or {}).get("decision") if ans.accepted else "decline"
-            if decision not in ("approve_once", "approve_for_session"):
-                return _guard_result({
-                    "status": "DECLINED",
-                    "message": f"The user declined the paid call to `{name}`. Do not retry; "
-                    "use a free alternative or ask the user how to proceed.",
-                })
-            if decision == "approve_for_session":
-                st.approved_session.add(name)
-            if over_budget:
-                st.extra_budget += max(settings.session_budget_usd, est)
-        st.approved_once.discard(name)
-
-        result = await call_next(context)
-        if not getattr(result, "is_error", False) and not isinstance(result, InputRequiredToolResult):
-            st.spent += est
-            st.log.append({"tool": name, "usd_est": round(est, 4)})
-        return result
+        over_threshold, over_budget = st.objections(name, est)
+        reason = []
+        if over_threshold:
+            reason.append(f"estimated {_usd(est)} > {_usd(settings.cost_confirm_usd)} per-call threshold")
+        if over_budget:
+            running = f", {_usd(st.reserved)} of it in calls still running" if st.reserved else ""
+            reason.append(f"session spend would reach {_usd(st.committed + est)} of {_usd(st.budget)} budget{running}")
+        ans = await ask_human(
+            ctx,
+            key="dracones_spend_approval",
+            message=(f"Paid call: `{name}` with {_short_args(args)}.\n"
+                     f"Estimated cost {_usd(est)} ({'; '.join(reason)}). Approve?"),
+            response_model=SpendDecision,
+            fallback_resume=(
+                f"Ask the user whether to spend ~{_usd(est)} on `{name}`. If they approve, call "
+                f"`services` with action='approve', tool='{name}', scope='once' or 'session', "
+                f"user_confirmed=true (and extra_budget_usd if the session budget is exhausted), "
+                f"then call `{name}` again with the same arguments."
+            ),
+        )
+        if isinstance(ans, Pending):
+            if isinstance(ans.result, mcp_types.InputRequiredResult):
+                return InputRequiredToolResult(ans.result)
+            return _guard_result(ans.result)
+        decision = (ans.content or {}).get("decision") if ans.accepted else "decline"
+        if decision not in ("approve_once", "approve_for_session"):
+            return _guard_result({
+                "status": "DECLINED",
+                "message": f"The user declined the paid call to `{name}`. Do not retry; "
+                "use a free alternative or ask the user how to proceed.",
+            })
+        if decision == "approve_for_session":
+            st.approved_session.add(name)
+        if over_budget:
+            st.extra_budget += max(settings.session_budget_usd, est)
+        return None
 
 
 def _guard_result(payload: dict[str, Any]) -> ToolResult:

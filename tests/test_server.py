@@ -28,7 +28,7 @@ async def test_all_toolsets_listed():
         names = {t.name for t in await c.list_tools()}
     for n in ("find_sources", "forum_search", "org_search", "papers_search", "video_transcript", "news_search",
               "x_search", "social_fetch", "social_comments", "creator_snapshot", "survey_simulate",
-              "request_human", "services", "verify_quote", "verify_citation", "paper"):
+              "request_human", "services", "verify_quote", "verify_citation", "paper", "research_coverage"):
         assert n in names, n
     for gone in ("spend_control", "social_endpoints", "paper_get", "paper_citations", "audio_transcribe"):
         assert gone not in names, gone  # merged into services / social_fetch / paper / video_transcript
@@ -128,9 +128,75 @@ async def test_org_search_mocked():
     assert urls[:2] == ["https://wp.example.org/poll-ban/", "https://news.example.org/p/new-poll"] or \
         set(urls[:2]) == {"https://wp.example.org/poll-ban/", "https://news.example.org/p/new-poll"}
     assert "https://wp.example.org/open-letter/x/" in urls  # WordPress matched it in the body: kept, lower score
-    assert p["per_source"]["broken"]["errors"] and p["per_source"]["wp"]["count"] == 2
-    assert p["search_elsewhere"]["web_search"][0].startswith("site:wp.example.org")
+    assert p["failed"]["broken"] and set(p["sources_with_hits"]) == {"wp", "ss"}
+    assert "not the web" in p["scope_warning"] and list(p)[0] == "scope_warning"
+    assert "site:broken.example.org superintelligence poll" in p["run_these_too"]["your_web_search"]
     assert bad.is_error and "Searchable ids" in bad.content[0].text
+
+
+async def test_org_search_returns_partial_results_when_a_site_is_slow(monkeypatch):
+    import asyncio
+    import time
+
+    from dracones_mcp.tools import orgs
+
+    finished = []
+
+    async def adapter(cfg, query, qtok, limit):
+        await asyncio.sleep(cfg["wait"])
+        finished.append(cfg["wait"])
+        return [{"title": "ai poll", "url": f"https://x.example/{cfg['wait']}", "date": cfg["date"], "score": 1.0}]
+
+    monkeypatch.setitem(orgs.ADAPTERS, "rss", adapter)
+    monkeypatch.setattr(orgs, "searchable_sources", lambda: [
+        {"id": "old", "url": "https://old.example", "kind": "polling", "search": [{"method": "rss", "wait": 0, "date": "2021-01-01"}]},
+        {"id": "new", "url": "https://new.example", "kind": "polling", "search": [{"method": "rss", "wait": 0.01, "date": "2026-12-01"}]},
+        {"id": "slow", "url": "https://slow.example", "kind": "polling", "timeout": 0.2,
+         "search": [{"method": "rss", "wait": 0.5, "date": None}]}])
+    async with Client(build_server()) as c:
+        t = time.monotonic()
+        p = _payload(await c.call_tool("org_search", {"query": "ai poll"}))
+        assert time.monotonic() - t < 0.45
+        await asyncio.sleep(0.5)
+    assert [r["source"] for r in p["results"]] == ["new", "old"]  # same match: the recent one leads
+    assert "years old" in p["results"][1]["stale"]
+    assert "slow" in p["unfinished"] and "sources=['slow']" in p["unfinished_tip"]
+    assert 0.5 in finished  # it kept loading for the next call
+
+
+async def test_sitemap_filter_that_matches_nothing_is_an_error():
+    import httpx
+    import respx
+
+    from dracones_mcp.core import http
+    from dracones_mcp.tools import orgs
+
+    with respx.mock() as m:
+        m.get("https://s.example/robots.txt").mock(return_value=httpx.Response(404))
+        m.get("https://s.example/sitemap.xml").mock(return_value=httpx.Response(
+            200, text="<sitemapindex><sitemap><loc>https://s.example/renamed.xml</loc></sitemap></sitemapindex>"))
+        with pytest.raises(http.UpstreamError, match="update sources.yaml"):
+            await orgs._sitemap_pages({"url": "https://s.example/sitemap.xml", "filter": "polls"})
+
+
+async def test_eaforum_goes_through_the_official_mirror():
+    import httpx
+    import respx
+
+    pid = "ConFiY9cRmg37fs2p"
+    with respx.mock() as m:  # any request to the main site would fail the test
+        m.post("https://forum-bots.effectivealtruism.org/api/search").mock(return_value=httpx.Response(200, json=[{
+            "nbHits": 1, "hits": [{"objectID": pid, "title": "AI poll", "slug": "ai-poll", "baseScore": 9,
+                                   "postedAt": "2026-01-02T00:00:00Z", "authorDisplayName": "Jo", "body": "text"}]}]))
+        m.post("https://forum-bots.effectivealtruism.org/graphql").mock(return_value=httpx.Response(200, json={"data": {"post": {
+            "result": {"_id": pid, "title": "AI poll", "slug": "ai-poll", "baseScore": 9, "postedAt": "2026-01-02T00:00:00Z",
+                       "user": {"displayName": "Jo"}, "tags": [], "contents": {
+                           "markdown": "See https://forum-bots.effectivealtruism.org/posts/x"}}}}}))
+        async with Client(build_server()) as c:
+            found = _payload(await c.call_tool("forum_search", {"query": "poll", "site": "eaforum"}))
+            page = _payload(await c.call_tool("fetch_page", {"url": f"https://forum.effectivealtruism.org/posts/{pid}/ai-poll"}))
+    assert f"https://forum.effectivealtruism.org/posts/{pid}/ai-poll" in found
+    assert page["title"] == "AI poll" and page["published"] == "2026-01-02" and "forum-bots" not in page["content"]
 
 
 async def test_prompts_and_resources():
@@ -286,6 +352,73 @@ async def test_sources_retrieved_ignores_links_inside_pages():
         "https://prov.example/page", "https://prov.example/doc.pdf"]
     assert "linked.example" not in str(got) and "walled" not in str(got)
     assert "sources_retrieved" not in got["by_tool"]
+
+
+async def test_parallel_paid_calls_cannot_pass_the_budget_together(monkeypatch):
+    import asyncio
+
+    monkeypatch.setenv("DRACONES_SESSION_BUDGET_USD", "1.0")
+    monkeypatch.setenv("DRACONES_COST_CONFIRM_USD", "5")
+    reset_settings()
+    mcp = FastMCP("t", middleware=[CostGuardMiddleware()])
+    service_tools.register(mcp)
+    ran = []
+
+    @mcp.tool
+    async def paid(x: int) -> str:
+        ran.append(x)
+        await asyncio.sleep(0.05)
+        if x == 99:
+            raise ValueError("boom")
+        return "ok"
+
+    register_cost("paid", 0.4)
+    async with Client(mcp) as c:
+        out = await asyncio.gather(*[call(c, "paid", {"x": i}) for i in range(6)])
+        assert len(ran) == 2 and sum(r.is_error for r in out) == 4  # 2 x $0.40 fit in $1
+        # Two approvals allow two parallel calls, not one and not three.
+        for _ in range(2):
+            await call(c, "services", {"action": "approve", "tool": "paid", "user_confirmed": True})
+        out = await asyncio.gather(*[call(c, "paid", {"x": i}) for i in range(3)])
+        assert sum(not r.is_error for r in out) == 2
+        # A call that fails gives its reservation back.
+        await call(c, "services", {"action": "approve", "tool": "paid", "user_confirmed": True})
+        assert (await call(c, "paid", {"x": 99})).is_error
+        spend = _payload(await call(c, "services", {"action": "spend"}))
+    assert spend["spent_usd_est"] == pytest.approx(1.6) and spend["running_usd_est"] == 0
+
+
+async def test_one_session_approval_covers_the_calls_waiting_behind_it():
+    import asyncio
+
+    asked = []
+
+    async def handler(message, response_type, params, context):
+        asked.append(message)
+        await asyncio.sleep(0.02)
+        return {"decision": "approve_for_session"}
+
+    async with Client(_paid_server(), elicitation_handler=handler, mode="legacy") as c:
+        out = await asyncio.gather(*[call(c, "pricey", {"x": i}) for i in range(3)])
+    assert not any(r.is_error for r in out) and len(asked) == 1
+
+
+async def test_x_search_repeats_are_cached_and_free(monkeypatch):
+    import httpx
+    import respx
+
+    monkeypatch.setenv("XAI_API_KEY", "k")
+    reset_settings()
+    with respx.mock() as m:
+        route = m.post("https://api.x.ai/v1/responses").mock(return_value=httpx.Response(200, json={
+            "output": [{"content": [{"type": "output_text", "text": "Findings"}]}], "citations": ["https://x.com/a/status/1"]}))
+        async with Client(build_server()) as c:
+            first = _payload(await call(c, "x_search", {"request": "Top posts about AI", "only_handles": ["@Sama", "b"]}))
+            again = _payload(await call(c, "x_search", {"request": "top posts  about AI.", "only_handles": ["b", "sama"]}))
+            spend = _payload(await call(c, "services"))
+            await call(c, "x_search", {"request": "Top posts about AI", "only_handles": ["@Sama", "b"], "fresh": True})
+    assert "cached" not in first and again["cited_posts"] == first["cited_posts"] and "min old" in again["cached"]
+    assert spend["spent_usd_est"] == pytest.approx(0.08) and route.call_count == 2
 
 
 @pytest.mark.parametrize("mode", ["legacy", "auto"])

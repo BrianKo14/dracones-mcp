@@ -59,18 +59,39 @@ NOISY_KEYS = {
 
 def html_to_markdown(html: str, base_url: str | None = None) -> tuple[str, str]:
     """Return (title, readable markdown) from an HTML page, dropping chrome."""
+    doc = read_html(html, base_url or "")
+    return doc["title"], doc["text"]
+
+
+def read_html(html: str, base_url: str = "") -> dict[str, Any]:
+    """{title, text, published, visuals, leads} from an HTML page.
+
+    Charts can't become text, so each one leaves a numbered marker in the text and an
+    entry in `visuals`: dropping them silently would hide the page's key numbers.
+    `leads` are links to the documents behind the page (toplines, crosstabs, full report)."""
+    from dracones_mcp.core import page_parts
+
     tree = HTMLParser(html)
     title = ""
     if tree.css_first("title"):
-        title = tree.css_first("title").text(strip=True)
-    for sel in ("script", "style", "noscript", "nav", "footer", "header", "aside", "form", "svg", "iframe"):
+        title = " ".join(tree.css_first("title").text().split())
+    published = page_parts.published_date(tree, base_url)
+    leads = page_parts.primary_documents(tree, base_url)  # before the side boxes go: downloads often sit there
+    page_parts.expand_script_charts(tree)
+    for sel in ("script", "style", "noscript", "nav", "footer", "header", "aside", "form"):
         for node in tree.css(sel):
             node.decompose()
     main = tree.css_first("article") or tree.css_first("main") or tree.body
+    if main is not None and tree.body is not None and len(main.text(strip=True)) < 300:
+        main = tree.body  # a teaser card or an empty shell, not the page's content
+    visuals = page_parts.mark_visuals(main, base_url) if main is not None else []
+    visuals += page_parts.scripted_charts(html, visuals)
+    for node in tree.css("svg, iframe, canvas"):
+        node.decompose()
     body_html = main.html if main is not None else html
     md = markdownify(body_html or "", heading_style="ATX", strip=["img"])
     md = re.sub(r"\n{3,}", "\n\n", md).strip()
-    return title, md
+    return {"title": title, "text": md, "published": published, "visuals": visuals, "leads": leads}
 
 
 @contextlib.contextmanager

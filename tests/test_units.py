@@ -73,7 +73,37 @@ def test_google_news_item_drops_redirect_link():
         '<pubDate>Tue, 08 Dec 2026 12:00:00 GMT</pubDate>'
         '<source url="https://www.geekwire.com">GeekWire</source></item></channel></rss>')
     assert _google_news_item(feed.entries[0]) == {
-        "title": "Big AI bill advances", "outlet": "GeekWire", "site": "geekwire.com", "date": "2026-12-08 12:00"}
+        "title": "Big AI bill advances", "outlet": "GeekWire", "site": "geekwire.com", "date": "2026-12-08 12:00",
+        "web_search": '"Big AI bill advances" site:geekwire.com'}
+
+
+def test_news_query_translation():
+    from dracones_mcp.tools.media import to_gdelt, to_google
+
+    assert to_google('"AI bill" domain:nytimes.com sourcecountry:US') == '"AI bill" site:nytimes.com'
+    assert to_google("AI (domain:cnn.com OR domainis:foxnews.com) tone<-5") == "AI (site:cnn.com OR site:foxnews.com)"
+    assert to_google("near the border") == "near the border"  # a word, not an operator
+    assert to_gdelt("AI poll site:www.nytimes.com/politics") == "AI poll domain:nytimes.com"
+
+
+def test_social_zeros_and_x_dates_survive():
+    from dracones_mcp.tools.social import _iso, normalize_comment, slim
+
+    assert slim({"likes": 0, "text": "", "seen": False, "tags": [], "n": 0.0}) == {"likes": 0, "n": 0.0}
+    assert normalize_comment({"text": "a", "digg_count": 0})["likes"] == 0
+    assert _iso("Wed Oct 10 20:19:24 +0000 2018") == "2018-10-10 20:19"
+    assert _iso(1760000000) == _iso("1760000000") == _iso(1760000000000)
+
+
+def test_paper_rows_are_short():
+    from dracones_mcp.tools.papers import search_row
+
+    w = {"id": "W1", "title": "T", "year": 2025, "authors": list("ABCDE"), "doi": "https://doi.org/10.1/x",
+         "url": "https://doi.org/10.1/x", "abstract": "word " * 400, "topic": "t", "cited_by": 0, "type": "article"}
+    row = search_row(w, "short")
+    assert row["authors"] == "A, B, C et al." and len(row["abstract"]) <= 301 and row["cited_by"] == 0
+    assert "url" not in row and "topic" not in row
+    assert len(search_row(w, "full")["abstract"]) == 2000 and "abstract" not in search_row(w, "none")
 
 
 def test_sources_registry_and_guides():

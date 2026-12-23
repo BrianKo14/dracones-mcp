@@ -1,7 +1,7 @@
 import pytest
 
 from dracones_mcp import config
-from dracones_mcp.core import http
+from dracones_mcp.core import coverage, http
 from dracones_mcp.core.cost import reset_state
 
 
@@ -23,6 +23,7 @@ def isolated_env(request, tmp_path, monkeypatch):
     config.reset_settings()
     http.cache.reset()
     reset_state()
+    coverage.reset()
     yield
     http.cache.reset()
     config.reset_settings()
